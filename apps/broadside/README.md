@@ -17,6 +17,15 @@ Both Kindles need this app and the same Wi-Fi network.
 
 Every move is saved. If a Kindle sleeps, restarts or loses Wi-Fi, open the app and tap **Continue**, and the link comes back by itself.
 
+## Installing
+
+It needs a Paperwhite 4 with Inkwell 1.9.0. In Inkwell's Terminal, or over SSH:
+
+```sh
+inkwell-apps catalogs add https://raw.githubusercontent.com/MitchellHayes/inkwell-apps/main/catalog
+inkwell-apps install broadside --yes --unreviewed
+```
+
 ## The network
 
 - The host listens on TCP port 2135 and announces its name over UDP broadcast on the same port while it waits.
@@ -34,6 +43,6 @@ From the top of the repository, `./build.sh broadside` and `./test.sh broadside`
 
 ## Status
 
-Not released yet, and not in the catalog. It's tested on a computer but not yet on a Kindle.
+Early. It's tested on a computer, but nobody has played a match on two Kindles yet.
 
 MIT licensed. `LICENSES.txt` has the notices for the code built into the program. This app was written with Claude.

@@ -4,6 +4,7 @@ Apps for [Inkwell](https://github.com/pragyaangaur/inkwell), the Linux system fo
 
 | App | What it does |
 |---|---|
+| [Broadside](apps/broadside) | Sink the other fleet, on two Kindles over Wi-Fi or against the Kindle |
 | [Free Books](apps/free-books) | Browse, search and download Project Gutenberg's books |
 | [Sudoku](apps/sudoku) | Number puzzles made on the Kindle, in four levels |
 
