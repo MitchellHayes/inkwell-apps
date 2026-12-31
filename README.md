@@ -6,6 +6,7 @@ The app fetches Project Gutenberg's [weekly catalog](https://www.gutenberg.org/e
 
 - **Search** by title, author or subject. Accents don't matter, and part of a word will do.
 - **Shelves** are Gutenberg's own categories. Each can be searched, and sorted by title, author or date.
+- **Queue** a book with or without Wi-Fi, then download everything queued in one tap. If a download finds no Wi-Fi, the book is queued for you.
 - **Start here** is a list of well-known books.
 - **Update** fetches a newer catalog. Nothing updates by itself.
 
@@ -17,6 +18,7 @@ Books are saved in `documents/Free Books`. You can move them within `documents`,
 freebooks --update           # fetch the catalog
 freebooks --check "h g wells"
 freebooks --get 35
+freebooks --queue            # download what's queued
 ```
 
 ## Building

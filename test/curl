@@ -4,6 +4,7 @@
 while [ $# -gt 1 ]; do [ "$1" = -o ] && out=$2; shift; done
 echo "$1" >> "$T/asked"
 say() { printf %s "$1"; exit "$2"; }
+[ "$FAKE" = third ] && { n=$(cat "$T/count" 2>/dev/null || echo 0); echo $((n + 1)) > "$T/count"; [ "$n" -ge 2 ] && FAKE=offline; }
 case "$FAKE" in
     404) say 404 22;; first404) case "$1" in *.epub.images) say 404 22;; esac;; 403) say 403 22;; offline) say 000 6;; cert) say 000 60;;
     full) echo x > "$out"; say 200 23;; portal) echo "<html>Log in" > "$out"; say 200 0;; slow) echo x > "$out"; exec sleep 30;; esac

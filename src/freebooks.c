@@ -2,9 +2,11 @@
  * catalog is fetched once and kept on the Kindle (see catalog.h), so
  * browsing and searching work without Wi-Fi and ask nothing of their site.
  * Only the book you tap is downloaded, into documents/Free Books, and it
- * opens in Inkwell's Books.
+ * opens in Inkwell's Books. Books can also be queued without Wi-Fi and
+ * downloaded together later.
  * Over SSH, "freebooks --update" fetches the catalog, "--check [words]"
- * searches it and "--get NUMBER" downloads a book, without the screen.
+ * searches it, "--get NUMBER" downloads a book and "--queue" the queued ones,
+ * without the screen.
  * This app is not affiliated with Project Gutenberg. */
 #include "ui.h"
 #include "catalog.h"
@@ -25,9 +27,10 @@
 #define INDEX HOME_DIR "/catalog.txt"
 #define ZIPPED HOME_DIR "/catalog.csv.gz"
 #define CONF HOME_DIR "/settings.txt"
+#define QUEUE HOME_DIR "/queue.txt"
 #define SAVE_TO DOCS "/Free Books"
 #define SITE "https://www.gutenberg.org"
-#define AGENT "inkwell-free-books/0.1 (+https://github.com/MitchellHayes/inkwell-free-books)"
+#define AGENT "inkwell-free-books/0.2 (+https://github.com/MitchellHayes/inkwell-free-books)"
 
 /* ---- downloading -------------------------------------------------------------- */
 
@@ -156,7 +159,58 @@ static int is_epub(const char *path) {
     return ok;
 }
 
-static int get_book(book *b) {
+/* ---- the queue ------------------------------------------------------------------- */
+
+/* Gutenberg's numbers, one a line, in the order they were added. A number
+ * that a newer catalog doesn't have stays in the file and is not shown. */
+#define QUEUE_MAX 500
+static int queue[QUEUE_MAX], nqueue;
+
+static void queue_load(void) {
+    int id;
+    FILE *f = fopen(QUEUE, "r");
+    nqueue = 0;
+    while (f && nqueue < QUEUE_MAX && fscanf(f, "%d", &id) == 1) {
+        book *b = cat_find(id);
+        if (b && b->queued) continue; /* twice */
+        if (b) b->queued = 1;
+        queue[nqueue++] = id;
+    }
+    if (f) fclose(f);
+}
+static int queue_save(void) {
+    make_folder(HOME_DIR);
+    FILE *f = save_begin(QUEUE);
+    if (!f) return -1;
+    for (int i = 0; i < nqueue; i++) fprintf(f, "%d\n", queue[i]);
+    return save_end(f, QUEUE, 1);
+}
+static void queue_drop(book *b) {
+    int n = 0;
+    if (!b->queued) return;
+    for (int i = 0; i < nqueue; i++) if (queue[i] != b->id) queue[n++] = queue[i];
+    nqueue = n;
+    b->queued = 0;
+    queue_save();
+}
+/* 0 when it is in the queue and saved. */
+static int queue_add(book *b) {
+    if (b->queued) return 0;
+    if (nqueue == QUEUE_MAX) return -1;
+    queue[nqueue++] = b->id;
+    b->queued = 1;
+    if (!queue_save()) return 0;
+    nqueue--;
+    b->queued = 0;
+    return -1;
+}
+static int queue_count(void) {
+    int n = 0;
+    for (int i = 0; i < nqueue; i++) n += cat_find(queue[i]) != 0;
+    return n;
+}
+
+static int get_book(book *b, const char *what) {
     char name[300], path[700], part[720], url[200];
     static const char *const kinds[] = {"epub.images", "epub.noimages"}; /* EPUB 2, which they make for e-readers */
     make_folder(DOCS);
@@ -167,7 +221,7 @@ static int get_book(book *b) {
     int rc = NO_FILE;
     for (int i = 0; i < 2 && rc == NO_FILE; i++) {
         snprintf(url, sizeof url, SITE "/ebooks/%d.%s", b->id, kinds[i]);
-        rc = fetch(url, part, "Downloading");
+        rc = fetch(url, part, what);
     }
     if (rc) return rc;
     if (!is_epub(part)) { unlink(part); return NOT_RIGHT; }
@@ -176,7 +230,36 @@ static int get_book(book *b) {
     if (rename(part, path)) { unlink(part); return DRIVE_FULL; }
     sync();
     b->owned = 1;
+    queue_drop(b);
     return GOT;
+}
+
+/* Downloads what is queued, in order. A book with no EPUB is passed over and
+ * stays. Anything else that goes wrong would go wrong for the next one too,
+ * so it stops there, and the rest stay for another time. */
+static int get_queue(int *got, int *none) {
+    int ids[QUEUE_MAX], n = 0, rc = GOT, asked = 0;
+    *got = *none = 0;
+    for (int i = 0; i < nqueue; i++) if (cat_find(queue[i])) ids[n++] = queue[i];
+    for (int i = 0; i < n; i++) {
+        book *b = cat_find(ids[i]);
+        char what[40];
+        if (b->owned) { queue_drop(b); continue; }
+        if (asked++) { /* Gutenberg asks for two seconds between files */
+            if (headless) sleep(2);
+            else {
+                event e = WAIT(2000);
+                if (e.type == EV_POWER) sleep_after = 1;
+                if (e.type == EV_POWER || e.type == EV_TAP) return STOPPED;
+            }
+        }
+        snprintf(what, sizeof what, "Book %d of %d", i + 1, n);
+        rc = get_book(b, what);
+        if (rc == NO_FILE) { (*none)++; rc = GOT; continue; }
+        if (rc) return rc;
+        (*got)++;
+    }
+    return rc;
 }
 
 /* ---- settings ---------------------------------------------------------------------- */
@@ -213,7 +296,7 @@ static const char *lang_name(const char *code) {
 /* ---- pages -------------------------------------------------------------------------- */
 
 enum { HOME, LIST, BOOK, LANGS, JUMP };
-enum { DO_BACK, DO_SEARCH, DO_SORT, DO_PREV, DO_NEXT, DO_JUMP, DO_ROW, DO_SHELF, DO_START, DO_NEWEST, DO_MINE, DO_LANGS, DO_LANG, DO_UPDATE, DO_LETTER, DO_READ, DO_MORE };
+enum { DO_BACK, DO_SEARCH, DO_SORT, DO_PREV, DO_NEXT, DO_JUMP, DO_ROW, DO_SHELF, DO_START, DO_NEWEST, DO_MINE, DO_LANGS, DO_LANG, DO_UPDATE, DO_LETTER, DO_READ, DO_MORE, DO_QUEUE, DO_QUEUED, DO_GET_ALL };
 
 typedef struct {
     int kind, from, arg, sort, top; /* from and arg: see cat_list. arg is the book on a BOOK page */
@@ -279,7 +362,8 @@ static void header_fit(const char *title) {
 
 static const char *list_name(const page *p, char *out, int n) {
     if (p->from == FROM_STARTERS) snprintf(out, n, "Good places to start");
-    else if (p->from == FROM_MINE) snprintf(out, n, "On this Kindle");
+    else if (p->from == FROM_MINE) snprintf(out, n, "My books");
+    else if (p->from == FROM_QUEUE) snprintf(out, n, "Queue");
     else if (p->from == FROM_SHELF) snprintf(out, n, "%s", shelves[p->arg].name);
     else if (p->from == FROM_AUTHOR) { char who[300]; people(&books[p->arg], 0, who, sizeof who); who[strcspn(who, ",")] = 0; snprintf(out, n, "%s", who); }
     else snprintf(out, n, "%s", p->words[0] ? "Search" : "Newest");
@@ -315,10 +399,13 @@ static void draw_home(void) {
     }
     button((rect){W - MARGIN - 330, 38, 330, 84}, lang_name(lang_now), 0, DO_LANGS, 0);
     search_box(182, "", "Search title, author or subject");
-    int w = (W - 2 * MARGIN - 40) / 3;
-    button((rect){MARGIN, 314, w, 92}, "Start here", 1, DO_START, 0);
-    button((rect){MARGIN + w + 20, 314, w, 92}, "Newest", 0, DO_NEWEST, 0);
-    button((rect){MARGIN + 2 * w + 40, 314, w, 92}, "On this Kindle", 0, DO_MINE, 0);
+    int w = (W - 2 * MARGIN - 48) / 4, q = queue_count();
+    if (q) snprintf(s, sizeof s, "Queue: %d", q);
+    else snprintf(s, sizeof s, "Queue");
+    button((rect){MARGIN, 314, w, 90}, "Start here", 0, DO_START, 0);
+    button((rect){MARGIN + w + 16, 314, w, 90}, "Newest", 0, DO_NEWEST, 0);
+    button((rect){MARGIN + 2 * (w + 16), 314, w, 90}, s, q > 0, DO_QUEUED, 0);
+    button((rect){MARGIN + 3 * (w + 16), 314, w, 90}, "My books", 0, DO_MINE, 0);
     text(&f_ui_bold, 32, MARGIN, 446, "Shelves", 0x30);
     /* how old the catalog is, and a way to a new one */
     struct stat sb;
@@ -353,18 +440,21 @@ static void draw_list(void) {
     header_fit(list_name(p, name, sizeof name));
     if (p->from == FROM_MINE) snprintf(s, sizeof s, "Search your books");
     else snprintf(s, sizeof s, "Search in %s", name);
-    int fixed = p->from == FROM_STARTERS;
+    int fixed = p->from == FROM_STARTERS || p->from == FROM_QUEUE;
     if (!fixed) search_box(172, p->words, p->from == FROM_ALL ? "Search title, author or subject" : s);
-    else wrapped(&f_ui, 34, 190, 46, 3, "Well-known books people keep coming back to. A nice cure for scrolling through 60,000 titles.", 0x30);
+    else if (p->from == FROM_QUEUE) {
+        if (p->n) button((rect){MARGIN, 176, W - 2 * MARGIN, 104}, p->n == 1 ? "Download it now" : "Download them all", 1, DO_GET_ALL, 0);
+    } else wrapped(&f_ui, 34, 190, 46, 3, "Well-known books people keep coming back to. A nice cure for scrolling through 60,000 titles.", 0x30);
     commas(p->n, a, sizeof a);
     snprintf(s, sizeof s, "%s %s", a, p->n == 1 ? "book" : "books");
     text(&f_ui_bold, 32, MARGIN, 320, s, 0x30);
     if (!fixed && p->n > 1) button((rect){W - MARGIN - 380, 300, 380, 80}, p->sort == SORT_BEST && p->words[0] ? "Best match" : sorts[p->sort], 0, DO_SORT, 0);
     if (!p->n) {
         const char *say = p->words[0] ? "Nothing matched. Try fewer words, or part of one, such as \"dosto\"."
-            : p->from == FROM_MINE ? "Books you download show up here." : "Nothing here in this language.";
+            : p->from == FROM_MINE ? "Books you download show up here."
+            : p->from == FROM_QUEUE ? "Tap Queue for later on any book, with or without Wi-Fi, then download them all from here." : "Nothing here in this language.";
         int y = wrapped(&f_serif, 42, 440, 54, 4, say, 0x20) + 20;
-        if (lang_now[0] && p->from != FROM_MINE) { snprintf(s, sizeof s, "Only showing books in %s. Change that on the first page.", lang_name(lang_now)); wrapped(&f_ui, 30, y, 42, 2, s, 0x50); }
+        if (lang_now[0] && p->from != FROM_MINE && p->from != FROM_QUEUE) { snprintf(s, sizeof s, "Only showing books in %s. Change that on the first page.", lang_name(lang_now)); wrapped(&f_ui, 30, y, 42, 2, s, 0x50); }
     }
     int per = per_list();
     for (int i = p->top; i < p->n && i < p->top + per; i++) {
@@ -372,6 +462,7 @@ static void draw_list(void) {
         int y = ROWS_Y + (i - p->top) * ROW_H, w = W - 2 * MARGIN;
         char who[300], right[60] = "";
         if (b->owned && p->from != FROM_MINE) snprintf(right, sizeof right, "on this Kindle");
+        else if (b->queued && p->from != FROM_QUEUE) snprintf(right, sizeof right, "queued");
         else if (p->sort == SORT_NEWEST) nice_date(b->date, right, sizeof right);
         int rw = right[0] ? text_width(&f_ui_bold, 26, right) + 24 : 0;
         text_fit(&f_serif_bold, 40, b->title, w, fit, sizeof fit);
@@ -439,7 +530,12 @@ static void draw_book(void) {
         snprintf(s, sizeof s, "More by %s", list_name(&a, who, sizeof who));
         button((rect){MARGIN, H - 280, W - 2 * MARGIN, 100}, s, 0, DO_MORE, 0);
     }
-    button((rect){MARGIN, H - 152, W - 2 * MARGIN, 108}, b->owned ? "Read" : "Download and read", 1, DO_READ, 0);
+    int half = (W - 2 * MARGIN - 24) / 2;
+    if (b->owned) button((rect){MARGIN, H - 152, W - 2 * MARGIN, 108}, "Read", 1, DO_READ, 0);
+    else {
+        button((rect){MARGIN, H - 152, half, 108}, "Download and read", 1, DO_READ, 0);
+        button((rect){MARGIN + half + 24, H - 152, half, 108}, b->queued ? "Take off the queue" : "Queue for later", 0, DO_QUEUE, 0);
+    }
 }
 
 static void draw_langs(void) {
@@ -482,7 +578,11 @@ static void draw(void) {
 
 static void fill_list(page *p) {
     free(p->rows);
-    p->n = cat_list(p->from, p->arg, p->words, p->sort, &p->rows);
+    if (p->from == FROM_QUEUE) {
+        p->n = 0;
+        if ((p->rows = malloc(sizeof *p->rows * (nqueue + 1))))
+            for (int i = 0; i < nqueue; i++) { book *b = cat_find(queue[i]); if (b) p->rows[p->n++] = (int)(b - books); }
+    } else p->n = cat_list(p->from, p->arg, p->words, p->sort, &p->rows);
     if (p->top >= p->n) p->top = 0;
 }
 
@@ -520,12 +620,26 @@ static void read_it(book *b) {
     char path[700];
     if (!b->owned || !look(DOCS, 0, b, path, sizeof path)) {
         b->owned = 0; /* deleted since it was found */
-        int rc = get_book(b);
+        int rc = get_book(b, "Downloading");
+        if (rc == NO_WIFI && !queue_add(b)) { toast("No answer, so it's in your queue."); PAUSE(2); return; }
         if (rc) { tell(rc); return; }
         if (!look(DOCS, 0, b, path, sizeof path)) { tell(DRIVE_FULL); return; }
     }
     open_in_books(b, path);
     find_owned(); /* Books can delete it */
+}
+
+static void download_all(void) {
+    int got, none;
+    char s[100];
+    int rc = get_queue(&got, &none);
+    fill_list(now);
+    if (rc && !got) { tell(rc); return; }
+    if (rc) snprintf(s, sizeof s, "Got %d. The rest are still queued.", got);
+    else if (none) snprintf(s, sizeof s, "Got %d. %d had no EPUB.", got, none);
+    else snprintf(s, sizeof s, got == 1 ? "Got it. It's in My books." : "Got all %d. They're in My books.", got);
+    toast(s);
+    PAUSE(2);
 }
 
 static void search(void) {
@@ -549,7 +663,9 @@ static void search(void) {
 }
 
 static void open_catalog(void) {
-    if (!cat_load(INDEX)) find_owned();
+    if (cat_load(INDEX)) return;
+    find_owned();
+    queue_load();
 }
 
 /* Does what was tapped. 1 to leave the app. */
@@ -559,7 +675,7 @@ static int act(int what, int arg) {
     case DO_BACK:
         if (!at) return 1;
         page_pop();
-        if (now->kind == LIST && now->from == FROM_MINE) fill_list(now);
+        if (now->kind == LIST && (now->from == FROM_MINE || now->from == FROM_QUEUE)) fill_list(now);
         break;
     case DO_SEARCH: search(); break;
     case DO_SORT: now->sort = (now->sort + 1) % SORTS; now->top = 0; fill_list(now); break;
@@ -575,6 +691,12 @@ static int act(int what, int arg) {
     case DO_MORE: page_push((page){.kind = LIST, .from = FROM_AUTHOR, .arg = now->arg}); break;
     case DO_LANGS: page_push((page){.kind = LANGS}); break;
     case DO_LANG: snprintf(lang_now, sizeof lang_now, "%s", arg ? langs[arg - 1].code : ""); save_settings(); cat_count(); page_pop(); break;
+    case DO_QUEUED: page_push((page){.kind = LIST, .from = FROM_QUEUE}); break;
+    case DO_QUEUE:
+        if (books[now->arg].queued) queue_drop(&books[now->arg]);
+        else if (queue_add(&books[now->arg])) { toast(nqueue == QUEUE_MAX ? "The queue is full." : "Could not save the queue."); PAUSE(2); }
+        break;
+    case DO_GET_ALL: download_all(); break;
     case DO_READ: read_it(&books[now->arg]); break;
     case DO_UPDATE: { /* only on the first page, so no list points into the old catalog */
         int rc = update_catalog();
@@ -622,9 +744,16 @@ static int command(int argc, char **argv) {
         book *b = cat_find(atoi(argv[2]));
         if (!b) { fprintf(stderr, "No book has that number.\n"); return 1; }
         char path[700];
-        if (!b->owned && (rc = get_book(b))) { fprintf(stderr, "%s\n", why(rc)); return 1; }
+        if (!b->owned && (rc = get_book(b, ""))) { fprintf(stderr, "%s\n", why(rc)); return 1; }
         if (look(DOCS, 0, b, path, sizeof path)) puts(path);
         return 0;
+    }
+    if (!strcmp(argv[1], "--queue")) {
+        int got, none;
+        rc = get_queue(&got, &none);
+        printf("%d downloaded, %d with no EPUB, %d still queued\n", got, none, queue_count());
+        if (rc) fprintf(stderr, "%s\n", why(rc));
+        return rc != 0;
     }
     printf("%d books, %d shelves, %d languages, showing %s\n", nbooks, nshelves, nlangs, lang_name(lang_now));
     if (!strcmp(argv[1], "--check") && argc > 2) {

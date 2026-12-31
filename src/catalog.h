@@ -21,7 +21,7 @@
 #define CAT_MIN_BOOKS 10000
 #endif
 
-typedef struct { char *title, *author, *lang, *shelves, *subjects; int id, date; unsigned char rank, owned; } book;
+typedef struct { char *title, *author, *lang, *shelves, *subjects; int id, date; unsigned char rank, owned, queued; } book;
 typedef struct { char name[90]; int n; } shelf;
 typedef struct { char code[8]; int n; } language;
 
@@ -432,7 +432,7 @@ static int query_score(const query *q, const book *b) {
     return 2;
 }
 
-enum { FROM_ALL, FROM_STARTERS, FROM_MINE, FROM_SHELF, FROM_AUTHOR };
+enum { FROM_ALL, FROM_STARTERS, FROM_MINE, FROM_SHELF, FROM_AUTHOR, FROM_QUEUE /* the app lists that one */ };
 enum { SORT_BEST, SORT_TITLE, SORT_AUTHOR, SORT_NEWEST, SORTS };
 
 typedef struct { int book; unsigned score; char key[24]; } sort_row;

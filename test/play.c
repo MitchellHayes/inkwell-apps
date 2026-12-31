@@ -139,6 +139,29 @@ int main(int argc, char **argv) {
     char was[8]; strcpy(was, lang_now); strcpy(lang_now, "en"); load_settings(); expect(!strcmp(was, lang_now), "the language is kept");
     go(DO_BACK, -1); go(DO_LANGS, -1); go(DO_LANG, 1);
     go(DO_NEWEST, -1); sane(); picture("14-newest"); go(DO_ROW, -1); picture("15-new-book"); go(DO_BACK, -1); go(DO_BACK, -1);
+    /* the queue */
+    if (system("find " DOCS " -name '*.epub' -delete; rm -f " T "/asked")) return 1;
+    expect(nqueue == 1 && books[first].queued, "the download that found no Wi-Fi was queued"); queue_drop(&books[first]);
+    find_owned(); fake("offline"); int three[3];
+    go(DO_START, -1);
+    for (int i = 0; i < 3; i++) { three[i] = now->rows[i]; go(DO_ROW, three[i]); if (i < 2) go(DO_QUEUE, -1); else go(DO_READ, -1); expect(books[three[i]].queued, "queued, or put there when there's no Wi-Fi"); if (!i) picture("17-queued-book"); go(DO_BACK, -1); }
+    picture("18-queued-list");
+    go(DO_ROW, three[0]); go(DO_QUEUE, -1); expect(!books[three[0]].queued && nqueue == 2, "and off again"); go(DO_QUEUE, -1); go(DO_BACK, -1); go(DO_BACK, -1);
+    picture("19-home-queue"); sane();
+    for (int i = 0; i < nbooks; i++) books[i].queued = 0;
+    nqueue = 0; queue_load(); expect(nqueue == 3 && queue[2] == books[three[0]].id, "the queue is kept, in order");
+    go(DO_QUEUED, -1); sane(); expect(now->n == 3, "three in the queue"); picture("20-queue");
+    go(DO_GET_ALL, -1); expect(nqueue == 3 && !files(), "without Wi-Fi they all stay");
+    fake("portal"); go(DO_GET_ALL, -1); expect(nqueue == 3 && !files(), "and on a login page");
+    fake("404"); go(DO_GET_ALL, -1); expect(nqueue == 3 && !files(), "and with no EPUB");
+    fake("slow"); stop_after = 2; go(DO_GET_ALL, -1); expect(nqueue == 3 && !files(), "and when stopped");
+    fake("third"); go(DO_GET_ALL, -1); expect(nqueue == 1 && files() == 2 && now->n == 1, "the Wi-Fi going away keeps the last");
+    fake("ok"); go(DO_GET_ALL, -1); expect(!nqueue && files() == 3 && !now->n && books[three[0]].owned, "then it's done"); picture("21-queue-empty");
+    expect(system("test $(wc -l < " T "/opened) -lt 100") == 0, "nothing opened by itself");
+    go(DO_BACK, -1);
+    FILE *qf = fopen(QUEUE, "w"); fprintf(qf, "%d\n999999999\n%d\n%d\nrubbish 5\n", books[three[1]].id, books[three[1]].id, books[three[2]].id); fclose(qf);
+    for (int i = 0; i < nbooks; i++) books[i].queued = 0;
+    queue_load(); expect(nqueue == 3 && queue_count() == 2, "a damaged queue"); go(DO_QUEUED, -1); expect(now->n == 2, "shows what it can"); go(DO_GET_ALL, -1); expect(!queue_count(), "books already here leave it"); go(DO_BACK, -1);
     /* the books with the most to say about themselves */
     int longest[3] = {0};
     for (int i = 0; i < nbooks; i++) { if (strlen(books[i].title) > strlen(books[longest[0]].title)) longest[0] = i; if (strlen(books[i].author) > strlen(books[longest[1]].author)) longest[1] = i; if (strlen(books[i].subjects) > strlen(books[longest[2]].subjects)) longest[2] = i; }
