@@ -41,8 +41,8 @@ From the top of the repository, `./build.sh broadside` and `./test.sh broadside`
 - `src/link.h` is the link between two Kindles. It knows nothing about the game, so another two-player app can use it.
 - `src/broadside.c` is the app, on Inkwell's `ui.h`.
 
-## Status
+## Tested on
 
-Played over Wi-Fi on two Paperwhite 4s: finding the host, a whole match, sleeping either Kindle mid-game, firing at a sleeping one, and quitting then continuing.
+Two Paperwhite 4s over Wi-Fi: finding the host, a whole match, sleeping either Kindle mid-game, firing at a sleeping one, quitting then continuing, and the firewall closing afterwards.
 
 MIT licensed. `LICENSES.txt` has the notices for the code built into the program. This app was written with Claude.
