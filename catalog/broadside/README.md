@@ -1,17 +1,17 @@
 # Broadside
 
-Sink the other fleet, on two Kindles over Wi-Fi or against the Kindle. See the [screenshots and instructions](https://github.com/MitchellHayes/inkwell-apps/tree/6fc9f4a8fc69703255e84c97167e79a1045c0b1e/apps/broadside).
+Sink the other fleet, on two Kindles over Wi-Fi or against the Kindle. See the [screenshots and instructions](https://github.com/MitchellHayes/inkwell-apps/tree/fe0002ae0817cd8e7f0c5e82ad594c39f9ba8d3a/apps/broadside).
 
 ## Build and provenance
 
-- Source: [MitchellHayes/inkwell-apps@6fc9f4a](https://github.com/MitchellHayes/inkwell-apps/tree/6fc9f4a8fc69703255e84c97167e79a1045c0b1e), MIT licensed.
+- Source: [MitchellHayes/inkwell-apps@fe0002a](https://github.com/MitchellHayes/inkwell-apps/tree/fe0002ae0817cd8e7f0c5e82ad594c39f9ba8d3a), MIT licensed.
 - It compiles against unmodified Inkwell headers and stb_truetype at 7a5adec5e076bedd1cb4b16a011cd8d01ca54109. No patches.
 - Toolchain: Zig 0.16.0. The result is one static ARM hard-float program.
 
 ```sh
 git clone https://github.com/MitchellHayes/inkwell-apps
 cd inkwell-apps
-git checkout 6fc9f4a8fc69703255e84c97167e79a1045c0b1e
+git checkout fe0002ae0817cd8e7f0c5e82ad594c39f9ba8d3a
 pip install ziglang==0.16.0
 ./build.sh broadside
 ./test.sh broadside   # Linux only
@@ -31,6 +31,7 @@ On two Paperwhite 4s over Wi-Fi, one on firmware 5.18.1 with Inkwell 1.9.0 PW4 e
 - Joining picked up the host by name, and a whole match played without ghosting.
 - Either Kindle slept mid-game and rejoined after waking. A shot fired at a sleeping one landed when it woke.
 - Quitting mid-game, then Continue.
+- After leaving the app, the firewall rule for port 2135 was gone.
 
 On a computer:
 
