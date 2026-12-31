@@ -1,7 +1,7 @@
 /* freebooks: free books from Project Gutenberg, for Inkwell. Their weekly
  * catalog is fetched once and kept on the Kindle (see catalog.h), so
  * browsing and searching work without Wi-Fi and ask nothing of their site.
- * Only the book you tap is downloaded, into documents/Free Books, and it
+ * Only the book you tap is downloaded, into the folder you chose, and it
  * opens in Inkwell's Books. Books can also be queued without Wi-Fi and
  * downloaded together later.
  * Over SSH, "freebooks --update" fetches the catalog, "--check [words]"
@@ -28,13 +28,13 @@
 #define ZIPPED HOME_DIR "/catalog.csv.gz"
 #define CONF HOME_DIR "/settings.txt"
 #define QUEUE HOME_DIR "/queue.txt"
-#define SAVE_TO DOCS "/Free Books"
+#define FOLDER "Free Books" /* inside documents, until another is chosen */
 #define SITE "https://www.gutenberg.org"
-#define AGENT "inkwell-free-books/0.2 (+https://github.com/MitchellHayes/inkwell-free-books)"
+#define AGENT "inkwell-free-books/0.3 (+https://github.com/MitchellHayes/inkwell-free-books)"
 
 /* ---- downloading -------------------------------------------------------------- */
 
-enum { GOT = 0, STOPPED = -1, NO_FILE = -2, BUSY = -3, NO_WIFI = -4, NOT_SAFE = -5, DRIVE_FULL = -6, NOT_RIGHT = -7 };
+enum { GOT = 0, STOPPED = -1, NO_FILE = -2, BUSY = -3, NO_WIFI = -4, NOT_SAFE = -5, DRIVE_FULL = -6, NOT_RIGHT = -7, NO_FOLDER = -8 };
 static int headless, sleep_after;
 
 /* Fetches url into out with curl. On the screen, what and the size so far
@@ -99,12 +99,44 @@ static const char *why(int rc) {
     case BUSY: return "Gutenberg said no for now. Try later.";
     case NOT_SAFE: return "No secure connection. Is the date right?";
     case DRIVE_FULL: return "The Kindle's drive is full.";
+    case NO_FOLDER: return "Can't save there. Pick another folder.";
     case NOT_RIGHT: return "That wasn't the right file. Try later.";
     }
     return "No answer. Is Wi-Fi on?";
 }
 
 static void make_folder(const char *path) { mkdir(path, 0755); }
+
+/* ---- where books are saved --------------------------------------------------------- */
+
+#define FOLDER_LEN 160
+static char folder[FOLDER_LEN] = FOLDER; /* inside documents. "" is documents itself */
+
+/* A folder Books looks in: at most two deep, none hidden, and nothing that
+ * leads out of documents. */
+static int folder_ok(const char *f) {
+    int deep = 0;
+    if (strlen(f) >= FOLDER_LEN) return 0;
+    if (!*f) return 1;
+    for (const char *p = f;; p++) {
+        size_t l = strcspn(p, "/");
+        if (!l || *p == '.' || ++deep > 2 || (l > 4 && !strncasecmp(p + l - 4, ".sdr", 4))) return 0;
+        for (size_t i = 0; i < l; i++) if ((unsigned char)p[i] < ' ' || strchr("\"*:<>?\\|", p[i])) return 0;
+        p += l;
+        if (!*p) return 1;
+    }
+}
+
+/* The whole path of f, made if it isn't there. 0 when it is a folder. */
+static int folder_make(const char *f, char *path, int n) {
+    struct stat st;
+    make_folder(DOCS);
+    snprintf(path, n, DOCS "%s%s", *f ? "/" : "", f);
+    char *slash = strchr(path + sizeof DOCS, '/');
+    if (*f && slash) { *slash = 0; make_folder(path); *slash = '/'; }
+    if (*f) make_folder(path);
+    return stat(path, &st) || !S_ISDIR(st.st_mode) ? -1 : 0;
+}
 
 /* Fetches the catalog and makes the index from it. The old one stays until
  * the new one is whole. */
@@ -213,10 +245,10 @@ static int queue_count(void) {
 static int get_book(book *b, const char *what) {
     char name[300], path[700], part[720], url[200];
     static const char *const kinds[] = {"epub.images", "epub.noimages"}; /* EPUB 2, which they make for e-readers */
-    make_folder(DOCS);
-    make_folder(SAVE_TO);
+    if (folder_make(folder, path, sizeof path)) return NO_FOLDER;
     cat_file_name(b, name, sizeof name);
-    snprintf(path, sizeof path, SAVE_TO "/%s", name);
+    size_t l = strlen(path);
+    snprintf(path + l, sizeof path - l, "/%s", name);
     snprintf(part, sizeof part, "%s.part", path); /* Books doesn't show these */
     int rc = NO_FILE;
     for (int i = 0; i < 2 && rc == NO_FILE; i++) {
@@ -265,19 +297,21 @@ static int get_queue(int *got, int *none) {
 /* ---- settings ---------------------------------------------------------------------- */
 
 static void load_settings(void) {
-    char l[60];
+    char l[FOLDER_LEN + 20];
     FILE *f = fopen(CONF, "r");
     while (f && fgets(l, sizeof l, f)) {
         l[strcspn(l, "\r\n")] = 0;
         if (!strncmp(l, "language ", 9) && strlen(l + 9) < sizeof lang_now) snprintf(lang_now, sizeof lang_now, "%s", strcmp(l + 9, "all") ? l + 9 : "");
+        if (!strncmp(l, "folder ", 7) && folder_ok(l + 7)) snprintf(folder, sizeof folder, "%s", l + 7);
     }
     if (f) fclose(f);
 }
-static void save_settings(void) {
+static int save_settings(void) {
+    make_folder(HOME_DIR);
     FILE *f = save_begin(CONF);
-    if (!f) return;
-    fprintf(f, "language %s\n", lang_now[0] ? lang_now : "all");
-    save_end(f, CONF, 0);
+    if (!f) return -1;
+    fprintf(f, "language %s\nfolder %s\n", lang_now[0] ? lang_now : "all", folder);
+    return save_end(f, CONF, 1);
 }
 
 static const char *lang_name(const char *code) {
@@ -295,8 +329,8 @@ static const char *lang_name(const char *code) {
 
 /* ---- pages -------------------------------------------------------------------------- */
 
-enum { HOME, LIST, BOOK, LANGS, JUMP };
-enum { DO_BACK, DO_SEARCH, DO_SORT, DO_PREV, DO_NEXT, DO_JUMP, DO_ROW, DO_SHELF, DO_START, DO_NEWEST, DO_MINE, DO_LANGS, DO_LANG, DO_UPDATE, DO_LETTER, DO_READ, DO_MORE, DO_QUEUE, DO_QUEUED, DO_GET_ALL };
+enum { HOME, LIST, BOOK, LANGS, JUMP, FOLDERS };
+enum { DO_BACK, DO_SEARCH, DO_SORT, DO_PREV, DO_NEXT, DO_JUMP, DO_ROW, DO_SHELF, DO_START, DO_NEWEST, DO_MINE, DO_LANGS, DO_LANG, DO_UPDATE, DO_LETTER, DO_READ, DO_MORE, DO_QUEUE, DO_QUEUED, DO_GET_ALL, DO_FOLDERS, DO_FOLDER, DO_NEW_FOLDER };
 
 typedef struct {
     int kind, from, arg, sort, top; /* from and arg: see cat_list. arg is the book on a BOOK page */
@@ -445,6 +479,7 @@ static void draw_list(void) {
     else if (p->from == FROM_QUEUE) {
         if (p->n) button((rect){MARGIN, 176, W - 2 * MARGIN, 104}, p->n == 1 ? "Download it now" : "Download them all", 1, DO_GET_ALL, 0);
     } else wrapped(&f_ui, 34, 190, 46, 3, "Well-known books people keep coming back to. A nice cure for scrolling through 60,000 titles.", 0x30);
+    if (p->from == FROM_MINE) button((rect){W - MARGIN - 330, 38, 330, 84}, "Save folder", 0, DO_FOLDERS, 0);
     commas(p->n, a, sizeof a);
     snprintf(s, sizeof s, "%s %s", a, p->n == 1 ? "book" : "books");
     text(&f_ui_bold, 32, MARGIN, 320, s, 0x30);
@@ -551,6 +586,62 @@ static void draw_langs(void) {
     }
 }
 
+/* The folders in documents that Books looks in, for the picker. */
+#define FOLDERS_MAX 300
+static char folders[FOLDERS_MAX][FOLDER_LEN];
+static int nfolders;
+static int folder_cmp(const void *a, const void *b) { return strcasecmp(a, b); }
+static void folders_scan(const char *in, int depth) {
+    char p[700], f[600];
+    snprintf(p, sizeof p, DOCS "%s%s", *in ? "/" : "", in);
+    DIR *d = opendir(p);
+    struct dirent *de;
+    while (d && nfolders < FOLDERS_MAX && (de = readdir(d))) {
+        struct stat st;
+        snprintf(f, sizeof f, "%s%s%s", in, *in ? "/" : "", de->d_name);
+        if (!folder_ok(f)) continue;
+        snprintf(p, sizeof p, DOCS "/%s", f);
+        if (lstat(p, &st) || !S_ISDIR(st.st_mode)) continue;
+        snprintf(folders[nfolders++], FOLDER_LEN, "%s", f);
+        if (depth < 1) folders_scan(f, depth + 1);
+    }
+    if (d) closedir(d);
+}
+static void folders_find(void) {
+    int have = 0;
+    nfolders = 1;
+    folders[0][0] = 0; /* documents itself, which sorts first */
+    folders_scan("", 0);
+    for (int i = 0; i < nfolders; i++) have |= !strcasecmp(folders[i], FOLDER);
+    if (!have && nfolders < FOLDERS_MAX) snprintf(folders[nfolders++], FOLDER_LEN, FOLDER);
+    qsort(folders, nfolders, sizeof *folders, folder_cmp);
+}
+static void folder_label(const char *f, char *out, int n) {
+    const char *slash = strchr(f, '/');
+    if (!*f) snprintf(out, n, "documents");
+    else if (slash) snprintf(out, n, "%.*s  >  %s", (int)(slash - f), f, slash + 1);
+    else snprintf(out, n, "%s", f);
+}
+
+static void draw_folders(void) {
+    int per = per_list(), w = W - 2 * MARGIN;
+    char s[400], fit[400];
+    header_fit("Save folder");
+    button((rect){W - MARGIN - 330, 38, 330, 84}, "New folder", 0, DO_NEW_FOLDER, 0);
+    wrapped(&f_ui, 34, 186, 46, 3, "Pick where new downloads go. Books you already have stay where they are.", 0x30);
+    text(&f_ui_bold, 32, MARGIN, 320, "Folders in documents", 0x30);
+    for (int i = now->top; i < nfolders && i < now->top + per; i++) {
+        int y = ROWS_Y + (i - now->top) * ROW_H, on = !strcasecmp(folders[i], folder);
+        folder_label(folders[i], s, sizeof s);
+        text_fit(&f_serif_bold, 42, s, w - (on ? 240 : 0), fit, sizeof fit);
+        text(&f_serif_bold, 42, MARGIN, y + 32, fit, BLACK);
+        if (on) text_right(&f_ui_bold, 28, W - MARGIN, y + 40, "saving here", 0x30);
+        fill(MARGIN, y + ROW_H - 2, w, 1, 0xA0);
+        spot_add((rect){MARGIN - 16, y, w + 32, ROW_H - 4}, DO_FOLDER, i);
+    }
+    footer(now->top, per, nfolders, 0);
+}
+
 static void draw_jump(void) {
     header_fit("Jump to");
     int w = (W - 2 * MARGIN - 4 * 24) / 5;
@@ -570,6 +661,7 @@ static void draw(void) {
     else if (now->kind == LIST) draw_list();
     else if (now->kind == BOOK) draw_book();
     else if (now->kind == LANGS) draw_langs();
+    else if (now->kind == FOLDERS) draw_folders();
     else draw_jump();
     flip();
 }
@@ -662,6 +754,34 @@ static void search(void) {
     page_push(p);
 }
 
+/* Saves new books in f from now on. */
+static void folder_choose(const char *f) {
+    char was[FOLDER_LEN], path[700], s[300], label[200];
+    snprintf(was, sizeof was, "%s", folder);
+    if (!folder_ok(f) || folder_make(f, path, sizeof path)) { tell(NO_FOLDER); return; }
+    snprintf(folder, sizeof folder, "%s", f);
+    if (save_settings()) { snprintf(folder, sizeof folder, "%s", was); tell(DRIVE_FULL); return; }
+    page_pop();
+    folder_label(folder, label, sizeof label);
+    snprintf(s, sizeof s, "Saving to %s", label);
+    toast(s);
+    PAUSE(1);
+}
+
+static void folder_new(void) {
+    char typed[60] = "", name[60];
+    int k = 0;
+    if (!ASK("New folder", "Name, inside documents", typed, sizeof typed, 0)) return;
+    for (const char *c = typed; *c; c++) { /* without what a FAT drive forbids */
+        int no = (unsigned char)*c <= ' ' || strchr("\"*/:<>?\\|", *c) != 0;
+        if (!no && (k || *c != '.')) name[k++] = *c;
+        else if (no && k && name[k - 1] != ' ') name[k++] = ' ';
+    }
+    while (k && (name[k - 1] == ' ' || name[k - 1] == '.')) k--;
+    name[k] = 0;
+    if (k) folder_choose(name);
+}
+
 static void open_catalog(void) {
     if (cat_load(INDEX)) return;
     find_owned();
@@ -696,6 +816,9 @@ static int act(int what, int arg) {
         if (books[now->arg].queued) queue_drop(&books[now->arg]);
         else if (queue_add(&books[now->arg])) { toast(nqueue == QUEUE_MAX ? "The queue is full." : "Could not save the queue."); PAUSE(2); }
         break;
+    case DO_FOLDERS: folders_find(); page_push((page){.kind = FOLDERS}); break;
+    case DO_FOLDER: { char f[FOLDER_LEN]; snprintf(f, sizeof f, "%s", folders[arg]); folder_choose(f); break; }
+    case DO_NEW_FOLDER: folder_new(); break;
     case DO_GET_ALL: download_all(); break;
     case DO_READ: read_it(&books[now->arg]); break;
     case DO_UPDATE: { /* only on the first page, so no list points into the old catalog */

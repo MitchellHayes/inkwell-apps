@@ -10,7 +10,7 @@ The app fetches Project Gutenberg's [weekly catalog](https://www.gutenberg.org/e
 - **Start here** is a list of well-known books.
 - **Update** fetches a newer catalog. Nothing updates by itself.
 
-Books are saved in `documents/Free Books`. You can move them within `documents`, but keep the `(pg1342)` in the name, which is how the app knows them.
+Books are saved in `documents/Free Books`. To change that, open **My books** and tap **Save folder**. It offers `documents` and the folders up to two deep in it, since those are the ones Books looks in. You can also move books around in there, but keep the `(pg1342)` in the name, which is how the app knows them.
 
 ## Over SSH
 

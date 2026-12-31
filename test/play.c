@@ -119,7 +119,7 @@ int main(int argc, char **argv) {
     expect(system("test $(wc -l < " T "/opened) = 1") == 0, "Books opened it");
     if (system("rm -f " T "/asked")) return 1;
     go(DO_READ, -1); expect(access(T "/asked", F_OK) && system("test $(wc -l < " T "/opened) = 2") == 0, "a second time needs no Wi-Fi");
-    if (system("mkdir -p '" DOCS "/a/b' && mv '" SAVE_TO "'/*.epub " DOCS "/a/b/")) return 1;
+    if (system("mkdir -p '" DOCS "/a/b' && mv '" DOCS "/" FOLDER "'/*.epub " DOCS "/a/b/")) return 1;
     go(DO_READ, -1); expect(access(T "/asked", F_OK) != 0, "or after it was moved");
     go(DO_BACK, -1); go(DO_BACK, -1); go(DO_MINE, -1); expect(now->n == 1 && now->rows[0] == first, "it's listed as on this Kindle"); picture("6-mine");
     go(DO_ROW, first);
@@ -162,6 +162,32 @@ int main(int argc, char **argv) {
     FILE *qf = fopen(QUEUE, "w"); fprintf(qf, "%d\n999999999\n%d\n%d\nrubbish 5\n", books[three[1]].id, books[three[1]].id, books[three[2]].id); fclose(qf);
     for (int i = 0; i < nbooks; i++) books[i].queued = 0;
     queue_load(); expect(nqueue == 3 && queue_count() == 2, "a damaged queue"); go(DO_QUEUED, -1); expect(now->n == 2, "shows what it can"); go(DO_GET_ALL, -1); expect(!queue_count(), "books already here leave it"); go(DO_BACK, -1);
+    /* the save folder */
+    if (system("find " DOCS " -name '*.epub' -delete; mkdir -p " DOCS "/Fiction/Old/TooDeep " DOCS "/.hidden " DOCS "/x.sdr; touch " DOCS "/Afile")) return 1;
+    find_owned(); fake("ok");
+    go(DO_MINE, -1); picture("22-my-books"); go(DO_FOLDERS, -1); sane(); picture("23-folders");
+    int fi = -1, old = -1;
+    for (int i = 0; i < nfolders; i++) { if (!strcmp(folders[i], "Fiction")) fi = i; if (!strcmp(folders[i], "Fiction/Old")) old = i; expect(!strstr(folders[i], "TooDeep") && !strstr(folders[i], "hidden") && !strstr(folders[i], "sdr") && !strstr(folders[i], "Afile"), "only folders Books looks in"); }
+    expect(fi > 0 && old > 0 && !folders[0][0], "both folders are offered, and documents");
+    go(DO_FOLDER, old); expect(!strcmp(folder, "Fiction/Old") && now->kind == LIST, "picking one goes back");
+    strcpy(folder, "x"); load_settings(); expect(!strcmp(folder, "Fiction/Old"), "and is kept");
+    char where[700]; book *one = &books[three[0]];
+    expect(get_book(one, "") == GOT && look(DOCS "/Fiction/Old", 0, one, where, sizeof where), "a book goes there");
+    go(DO_FOLDERS, -1); go(DO_FOLDER, 0); expect(!folder[0], "documents itself");
+    load_settings(); expect(!folder[0], "is kept too");
+    book *two = &books[three[1]]; char base[300]; cat_file_name(two, base, sizeof base); snprintf(where, sizeof where, DOCS "/%s", base);
+    expect(get_book(two, "") == GOT && access(where, F_OK) == 0, "and used"); find_owned(); expect(one->owned && two->owned, "the earlier one is still found");
+    go(DO_FOLDERS, -1); typed = "  ..My: new/shelf. "; go(DO_NEW_FOLDER, -1); expect(!strcmp(folder, "My new shelf") && !access(DOCS "/My new shelf", F_OK), "a new folder"); 
+    go(DO_FOLDERS, -1); picture("24-folder-chosen"); typed = "../"; go(DO_NEW_FOLDER, -1); expect(!strcmp(folder, "My new shelf") && now->kind == FOLDERS, "a name with nothing in it");
+    typed = "Afile"; go(DO_NEW_FOLDER, -1); expect(!strcmp(folder, "My new shelf"), "a file is not a folder"); typed = 0; go(DO_NEW_FOLDER, -1); go(DO_BACK, -1);
+    if (system("rmdir '" DOCS "/My new shelf'")) return 1;
+    expect(get_book(&books[three[2]], "") == GOT && !access(DOCS "/My new shelf", F_OK), "a folder deleted since is made again");
+    if (system("rm -r '" DOCS "/My new shelf'; touch '" DOCS "/My new shelf'")) return 1;
+    find_owned(); expect(get_book(&books[three[2]], "") == NO_FOLDER, "or says it can't");
+    static const char *const nasty[] = {"../up", "/etc", "a/../..", "a/b/c", ".x", "a//b", "a/", "x.sdr", "a:b"};
+    for (int i = 0; i < 9; i++) { FILE *c = fopen(CONF, "w"); fprintf(c, "language en\nfolder %s\n", nasty[i]); fclose(c); strcpy(folder, FOLDER); load_settings(); expect(!strcmp(folder, FOLDER), nasty[i]); }
+    { FILE *c = fopen(CONF, "w"); fprintf(c, "language en\n"); fclose(c); load_settings(); expect(!strcmp(folder, FOLDER), "settings from before this"); }
+    go(DO_BACK, -1);
     /* the books with the most to say about themselves */
     int longest[3] = {0};
     for (int i = 0; i < nbooks; i++) { if (strlen(books[i].title) > strlen(books[longest[0]].title)) longest[0] = i; if (strlen(books[i].author) > strlen(books[longest[1]].author)) longest[1] = i; if (strlen(books[i].subjects) > strlen(books[longest[2]].subjects)) longest[2] = i; }
