@@ -33,6 +33,8 @@ You need git and Zig 0.16.0 (`pip install ziglang==0.16.0`). The tests need Linu
 
 - `apps/<name>/` has an app's `src`, `test`, `README.md` and `LICENSES.txt`. `src` holds one `.c` file, which names the program, and any headers.
 - `apps/template/` is a small working app with a test, to copy.
+- `apps/template-wifi/` is the same for an app on two Kindles: it hosts, joins, reconnects and carries on.
+- `shared/link.h` is the Wi-Fi link between two Kindles. The top of the file says how to use it.
 - `shared/testscreen.h` is the pretend Kindle screen for tests.
 - `catalog/` is what Inkwell's Apps screen reads.
 
@@ -42,6 +44,8 @@ You need git and Zig 0.16.0 (`pip install ziglang==0.16.0`). The tests need Linu
 cp -r apps/template apps/minesweeper
 mv apps/minesweeper/src/template.c apps/minesweeper/src/minesweeper.c
 ```
+
+For two Kindles, copy `apps/template-wifi` instead, and give the app its own `LINK_GAME`, `LINK_PORT` and `SAVE_DIR`. Ports in use: 2135 Broadside, 2136 the template.
 
 Change the `#include` in `test/play.c` to match, then `./test.sh minesweeper`. Work on a branch such as `minesweeper/first-version` and merge it when it works.
 

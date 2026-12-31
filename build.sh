@@ -27,6 +27,6 @@ for app; do
     out=out/$(basename "$src" .c)
     $ZIG cc -target arm-linux-musleabihf -mcpu=generic+v7a+vfp3d16 -std=gnu11 -O2 -static -s \
         -fstack-protector-strong -Wno-unused-function -Wno-unused-variable \
-        -I"$I/src/ui" -I"$I/third_party/stb" "$src" -lm -o "$out"
+        -I"$I/src/ui" -I"$I/third_party/stb" -Ishared "$src" -lm -o "$out"
     if command -v sha256sum >/dev/null; then sha256sum "$out"; else shasum -a 256 "$out"; fi
 done

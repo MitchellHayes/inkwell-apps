@@ -38,7 +38,7 @@ inkwell-apps install broadside --yes --unreviewed
 From the top of the repository, `./build.sh broadside` and `./test.sh broadside`. The tests need Python 3 too. They play two copies of the app against each other over real sockets, while cutting the link and restarting them at random.
 
 - `src/battle.h` has the rules and the Kindle's own player.
-- `src/link.h` is the link between two Kindles. It knows nothing about the game, so another two-player app can use it.
+- `shared/link.h`, at the top of the repository, is the link between two Kindles.
 - `src/broadside.c` is the app, on Inkwell's `ui.h`.
 
 ## Tested on

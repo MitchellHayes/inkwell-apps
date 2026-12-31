@@ -1,10 +1,13 @@
 /* broadside: sink the fleet, for Inkwell. Two Kindles play over Wi-Fi, each
  * with its own secret board, or one plays against itself. Every move is saved
  * in /mnt/us/broadside, so either Kindle can sleep, restart or leave and the
- * game carries on. The rules are in battle.h and the network in link.h. */
+ * game carries on. The rules are in battle.h and the network in shared/link.h. */
 #define _GNU_SOURCE
 #include "ui.h"
 #include "battle.h"
+#define LINK_GAME "BROADSIDE"
+#define LINK_PORT 2135
+#define LINK_VERSION 1
 #include "link.h"
 
 #ifndef SAVE_DIR /* a host test points this at a scratch folder */

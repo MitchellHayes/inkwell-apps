@@ -1,12 +1,23 @@
 /* link.h: one lasting link between two Kindles on the same Wi-Fi. One hosts:
  * it listens, and calls out over UDP broadcast so the other can find it. The
  * other joins. Either may sleep, lose Wi-Fi or restart, and the link comes
- * back by itself. It carries short lines of text and knows nothing of the
- * game. Nothing here blocks.
+ * back by itself. It carries short lines of text and knows nothing of what
+ * they mean. Nothing here blocks. apps/template-wifi shows all of it in use.
  *
- * It isn't encrypted: anyone on the network could read the lines. All they
- * hold is names and moves. A key made when two Kindles first meet keeps
- * anyone else from joining a game under way by accident. */
+ * Before including it, after ui.h, an app defines
+ *   LINK_GAME     one word of capitals that no other app uses
+ *   LINK_PORT     its own port, so two apps never answer each other
+ *   LINK_VERSION  a number to raise when old and new can't play together
+ * with _GNU_SOURCE at the very top, and provides the on_ functions below.
+ *
+ * A line sent just as the link drops is lost, and neither end is told. So
+ * save before sending, and in on_up say again whatever the other may have
+ * missed, in lines that do no harm when they come twice.
+ *
+ * It isn't encrypted: anyone on the network could read the lines, so send
+ * nothing private. A key made when two Kindles first meet keeps anyone else
+ * from joining a game under way by accident. Treat what arrives as coming
+ * from a stranger: check every number before using it. */
 #ifndef LINK_H
 #define LINK_H
 #include <arpa/inet.h>
@@ -23,8 +34,9 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-#define LINK_PORT 2135
-#define LINK_VERSION 1
+#if !defined LINK_GAME || !defined LINK_PORT || !defined LINK_VERSION
+#error "define LINK_GAME, LINK_PORT and LINK_VERSION before link.h"
+#endif
 #define NAME_MAX_ 16
 #define LINE_MAX_ 160
 #ifndef PING_MS
@@ -105,7 +117,7 @@ static void wall(const char *from) { /* the network to let in, or "" for none */
         if (net.walled[0]) stock("-D", proto[i], net.walled);
         if (!from[0]) continue;
         for (int k = 0; k < 8 && stock("-D", proto[i], from); k++) {} /* left by a crash */
-        if (!stock("-I", proto[i], from)) fprintf(stderr, "broadside: the firewall rule for %s failed\n", proto[i]);
+        if (!stock("-I", proto[i], from)) fprintf(stderr, "%s: the firewall rule for %s failed\n", app_name(), proto[i]);
     }
     snprintf(net.walled, sizeof net.walled, "%s", from);
 }
@@ -201,7 +213,7 @@ static void call_out(void) {
     char b[80];
     struct sockaddr_in a = {.sin_family = AF_INET, .sin_port = htons(LINK_PORT)};
     a.sin_addr.s_addr = net.ip.s_addr | ~net.mask.s_addr;
-    int n = snprintf(b, sizeof b, "BROADSIDE %d %s %s %s", LINK_VERSION, net.id, net.open ? "open" : "held", net.me);
+    int n = snprintf(b, sizeof b, LINK_GAME " %d %s %s %s", LINK_VERSION, net.id, net.open ? "open" : "held", net.me);
     if (sendto(net.udp, b, (size_t)n, MSG_NOSIGNAL, (struct sockaddr *)&a, sizeof a) < 0) shut(&net.udp);
 }
 
@@ -242,7 +254,7 @@ static void hear_callers(void) {
         if (n < 0) return;
         b[n] = 0;
         int v = 0, at = 0;
-        if (net.role != LINK_JOIN || sscanf(b, "BROADSIDE %d %8s %4s %n", &v, id, how, &at) != 3 || !at || v != LINK_VERSION) continue;
+        if (net.role != LINK_JOIN || sscanf(b, LINK_GAME " %d %8s %4s %n", &v, id, how, &at) != 3 || !at || v != LINK_VERSION) continue;
         inet_ntop(AF_INET, &from.sin_addr, addr, sizeof addr);
         if (net.id[0]) { /* looking for one game: its host may have a new address */
             if (!strcmp(id, net.id) && strcmp(addr, net.addr)) { strcpy(net.addr, addr); if (!net.up) drop(); }
