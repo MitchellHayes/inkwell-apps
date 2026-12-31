@@ -1,8 +1,8 @@
 /* freebooks: free books from Project Gutenberg, for Inkwell. Their weekly
  * catalog is fetched once and kept on the Kindle (see catalog.h), so
  * browsing and searching work without Wi-Fi and ask nothing of their site.
- * Only the book you tap is downloaded, into the folder you chose, and it
- * opens in Inkwell's Books. Books can also be queued without Wi-Fi and
+ * Only the book you tap is downloaded, into the folder you chose, for
+ * Inkwell's Books to open. Books can also be queued without Wi-Fi and
  * downloaded together later.
  * Over SSH, "freebooks --update" fetches the catalog, "--check [words]"
  * searches it, "--get NUMBER" downloads a book and "--queue" the queued ones,
@@ -17,7 +17,7 @@
 #ifndef HOME_DIR /* a host test points these at a scratch folder */
 #define HOME_DIR "/mnt/us/free-books"
 #define DOCS "/mnt/us/documents"
-#define BOOKS_APP "/usr/local/bin/books"
+#define READER_DIR "/mnt/us/linux/reader"
 #endif
 #ifndef WAIT /* and gives its own events and typing */
 #define WAIT input_wait
@@ -30,7 +30,7 @@
 #define QUEUE HOME_DIR "/queue.txt"
 #define FOLDER "Free Books" /* inside documents, until another is chosen */
 #define SITE "https://www.gutenberg.org"
-#define AGENT "inkwell-free-books/0.3 (+https://github.com/MitchellHayes/inkwell-free-books)"
+#define AGENT "inkwell-free-books/0.5 (+https://github.com/MitchellHayes/inkwell-free-books)"
 
 /* ---- downloading -------------------------------------------------------------- */
 
@@ -182,6 +182,27 @@ static void find_owned(void) {
     look(DOCS, 0, 0, 0, 0);
 }
 
+/* Deletes b, every copy of it, and what Inkwell's Books kept about each: the
+ * place, highlights, notes and cover. Books files those under a hash of the
+ * path (state_path and delete_book in its source). 0 when none is left. */
+static int delete_book(book *b) {
+    static const char *const kept[] = {".txt", ".meta", ".notes", ".cover", ".finished"};
+    char path[700], p[800];
+    int bad = 0;
+    for (int i = 0; i < 50 && look(DOCS, 0, b, path, sizeof path); i++) {
+        if (unlink(path)) { bad = 1; break; }
+        uint32_t h = 2166136261u;
+        for (const char *c = path; *c; c++) h = (h ^ (unsigned char)*c) * 16777619u;
+        for (int k = 0; k < 5; k++) {
+            snprintf(p, sizeof p, READER_DIR "/%08lx%s", (unsigned long)h, kept[k]);
+            unlink(p);
+        }
+    }
+    sync();
+    find_owned();
+    return bad || b->owned ? -1 : 0;
+}
+
 /* An EPUB is a zip file. A login page from the Wi-Fi is not. */
 static int is_epub(const char *path) {
     char m[4] = "";
@@ -330,9 +351,10 @@ static const char *lang_name(const char *code) {
 /* ---- pages -------------------------------------------------------------------------- */
 
 enum { HOME, LIST, BOOK, LANGS, JUMP, FOLDERS };
-enum { DO_BACK, DO_SEARCH, DO_SORT, DO_PREV, DO_NEXT, DO_JUMP, DO_ROW, DO_SHELF, DO_START, DO_NEWEST, DO_MINE, DO_LANGS, DO_LANG, DO_UPDATE, DO_LETTER, DO_READ, DO_MORE, DO_QUEUE, DO_QUEUED, DO_GET_ALL, DO_FOLDERS, DO_FOLDER, DO_NEW_FOLDER };
+enum { DO_BACK, DO_SEARCH, DO_SORT, DO_PREV, DO_NEXT, DO_JUMP, DO_ROW, DO_SHELF, DO_START, DO_NEWEST, DO_MINE, DO_LANGS, DO_LANG, DO_UPDATE, DO_LETTER, DO_DOWNLOAD, DO_MORE, DO_QUEUE, DO_QUEUED, DO_GET_ALL, DO_FOLDERS, DO_FOLDER, DO_NEW_FOLDER, DO_DELETE, DO_KEEP, DO_REALLY };
 
 typedef struct {
+    int asking; /* a BOOK page is asking whether to delete it */
     int kind, from, arg, sort, top; /* from and arg: see cat_list. arg is the book on a BOOK page */
     char words[120];
     int *rows, n;
@@ -559,16 +581,24 @@ static void draw_book(void) {
         text(&f_ui_bold, 28, MARGIN, y, "About", 0x30);
         wrapped(&f_serif, 36, y + 40, 44, room, subj, BLACK);
     }
-    if (has_author(b)) {
+    if (now->asking) wrapped(&f_ui_bold, 34, H - 270, 46, 2, "Delete this book, with your place, highlights and notes in it?", BLACK);
+    else if (has_author(b)) {
         page a = {.from = FROM_AUTHOR, .arg = now->arg};
         char who[300];
         snprintf(s, sizeof s, "More by %s", list_name(&a, who, sizeof who));
         button((rect){MARGIN, H - 280, W - 2 * MARGIN, 100}, s, 0, DO_MORE, 0);
     }
     int half = (W - 2 * MARGIN - 24) / 2;
-    if (b->owned) button((rect){MARGIN, H - 152, W - 2 * MARGIN, 108}, "Read", 1, DO_READ, 0);
+    if (now->asking) { /* Keep it is where Delete was, so a double tap is harmless */
+        button((rect){MARGIN, H - 152, half, 108}, "Delete it", 1, DO_REALLY, 0);
+        button((rect){MARGIN + half + 24, H - 152, half, 108}, "Keep it", 0, DO_KEEP, 0);
+    } else if (b->owned) {
+        text(&f_ui_bold, 34, MARGIN, H - 140, "Downloaded.", 0x20);
+        text(&f_ui, 34, MARGIN, H - 96, "Open it in Books.", 0x20);
+        button((rect){MARGIN + half + 24, H - 152, half, 108}, "Delete", 0, DO_DELETE, 0);
+    }
     else {
-        button((rect){MARGIN, H - 152, half, 108}, "Download and read", 1, DO_READ, 0);
+        button((rect){MARGIN, H - 152, half, 108}, "Download", 1, DO_DOWNLOAD, 0);
         button((rect){MARGIN + half + 24, H - 152, half, 108}, b->queued ? "Take off the queue" : "Queue for later", 0, DO_QUEUE, 0);
     }
 }
@@ -699,26 +729,14 @@ static void tell(int rc) {
     PAUSE(2);
 }
 
-static void open_in_books(const book *b, const char *path) {
-    wait_last_update(); /* Books must not draw over an update in flight */
-    pid_t pid = fork();
-    if (pid == 0) { execl(BOOKS_APP, "books", path, b->title, (char *)0); _exit(127); }
-    if (pid > 0) while (waitpid(pid, 0, 0) < 0 && errno == EINTR) {}
-    input_drain();
-    screen_taken_back();
-}
-
-static void read_it(book *b) {
+/* Books does the reading. This only puts the file where it looks. */
+static void download(book *b) {
     char path[700];
-    if (!b->owned || !look(DOCS, 0, b, path, sizeof path)) {
-        b->owned = 0; /* deleted since it was found */
-        int rc = get_book(b, "Downloading");
-        if (rc == NO_WIFI && !queue_add(b)) { toast("No answer, so it's in your queue."); PAUSE(2); return; }
-        if (rc) { tell(rc); return; }
-        if (!look(DOCS, 0, b, path, sizeof path)) { tell(DRIVE_FULL); return; }
-    }
-    open_in_books(b, path);
-    find_owned(); /* Books can delete it */
+    if (b->owned && look(DOCS, 0, b, path, sizeof path)) return;
+    b->owned = 0;
+    int rc = get_book(b, "Downloading");
+    if (rc == NO_WIFI && !queue_add(b)) { toast("No answer, so it's in your queue."); PAUSE(2); }
+    else if (rc) tell(rc);
 }
 
 static void download_all(void) {
@@ -803,7 +821,7 @@ static int act(int what, int arg) {
     case DO_NEXT: now->top += per; break;
     case DO_JUMP: page_push((page){.kind = JUMP}); break;
     case DO_LETTER: page_pop(); now->top = cat_jump(now->rows, now->n, now->sort, (char)arg); break;
-    case DO_ROW: page_push((page){.kind = BOOK, .arg = arg}); break;
+    case DO_ROW: find_owned(); page_push((page){.kind = BOOK, .arg = arg}); break;
     case DO_SHELF: page_push((page){.kind = LIST, .from = FROM_SHELF, .arg = arg}); break;
     case DO_START: page_push((page){.kind = LIST, .from = FROM_STARTERS}); break;
     case DO_NEWEST: page_push((page){.kind = LIST, .from = FROM_ALL, .sort = SORT_NEWEST}); break;
@@ -819,8 +837,14 @@ static int act(int what, int arg) {
     case DO_FOLDERS: folders_find(); page_push((page){.kind = FOLDERS}); break;
     case DO_FOLDER: { char f[FOLDER_LEN]; snprintf(f, sizeof f, "%s", folders[arg]); folder_choose(f); break; }
     case DO_NEW_FOLDER: folder_new(); break;
+    case DO_DELETE: now->asking = 1; break;
+    case DO_KEEP: now->asking = 0; break;
+    case DO_REALLY:
+        now->asking = 0;
+        if (delete_book(&books[now->arg])) { toast("Could not delete it."); PAUSE(2); }
+        break;
     case DO_GET_ALL: download_all(); break;
-    case DO_READ: read_it(&books[now->arg]); break;
+    case DO_DOWNLOAD: download(&books[now->arg]); break;
     case DO_UPDATE: { /* only on the first page, so no list points into the old catalog */
         int rc = update_catalog();
         if (rc) tell(rc);

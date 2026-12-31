@@ -2,11 +2,12 @@
 
 Browse, search and download Project Gutenberg's books on a jailbroken Kindle running [Inkwell](https://github.com/pragyaangaur/inkwell).
 
-The app fetches Project Gutenberg's [weekly catalog](https://www.gutenberg.org/ebooks/offline_catalogs.html) once, about 6 MB, and keeps it on the Kindle. Browsing and searching then work without Wi-Fi. A book is downloaded only when you tap **Download and read**, and opens in Inkwell's Books.
+The app fetches Project Gutenberg's [weekly catalog](https://www.gutenberg.org/ebooks/offline_catalogs.html) once, about 6 MB, and keeps it on the Kindle. Browsing and searching then work without Wi-Fi. A book is downloaded only when you tap **Download**. Read it in Inkwell's Books, where it shows up with the rest.
 
 - **Search** by title, author or subject. Accents don't matter, and part of a word will do.
 - **Shelves** are Gutenberg's own categories. Each can be searched, and sorted by title, author or date.
 - **Queue** a book with or without Wi-Fi, then download everything queued in one tap. If a download finds no Wi-Fi, the book is queued for you.
+- **Delete** a downloaded book from its page. Its reading place, highlights and notes in Books go too, as they do when you delete it in Books.
 - **Start here** is a list of well-known books.
 - **Update** fetches a newer catalog. Nothing updates by itself.
 

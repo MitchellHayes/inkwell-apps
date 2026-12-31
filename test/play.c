@@ -1,5 +1,5 @@
-/* Plays the real app without a Kindle: taps go in as events, curl and Books
- * are stand-ins, and each screen update is copied onto a pretend panel, so
+/* Plays the real app without a Kindle: taps go in as events, curl is
+ * a stand-in, and each screen update is copied onto a pretend panel, so
  * anything drawn but not sent shows up. Usage: play FOLDER [PICTURES] */
 #include <stdarg.h>
 #define NO_MAIN
@@ -11,7 +11,7 @@
 #define T "/tmp/free-books-play"
 #define HOME_DIR T "/free-books"
 #define DOCS T "/documents"
-#define BOOKS_APP T "/bin/books"
+#define READER_DIR T "/reader"
 #ifndef CAT_MIN_BOOKS
 #define CAT_MIN_BOOKS 3
 #endif
@@ -89,7 +89,7 @@ int main(int argc, char **argv) {
     if (argc < 2) return 1;
     dir = argc > 2 ? argv[2] : 0;
     char cmd[900];
-    snprintf(cmd, sizeof cmd, "rm -rf " T " && mkdir -p " T "/bin && cp '%s/curl' " T "/bin/ && gzip -c '%s' > " T "/catalog.gz && printf '#!/bin/sh\\necho \"$1\" >> " T "/opened\\n' > " T "/bin/books && chmod +x " T "/bin/books", argv[1], getenv("CATALOG"));
+    snprintf(cmd, sizeof cmd, "rm -rf " T " && mkdir -p " T "/bin && cp '%s/curl' " T "/bin/ && gzip -c '%s' > " T "/catalog.gz", argv[1], getenv("CATALOG"));
     if (system(cmd)) return 1;
     snprintf(cmd, sizeof cmd, T "/bin:%s", getenv("PATH"));
     setenv("PATH", cmd, 1); setenv("T", T, 1); setenv("TZ", "UTC", 1);
@@ -112,19 +112,19 @@ int main(int argc, char **argv) {
     go(DO_START, -1); sane(); picture("3-start");
     int first = now->rows[0];
     go(DO_ROW, first); sane(); picture("4-book");
-    for (int i = 0; i < 6; i++) { fake(trouble[i]); go(DO_READ, -1); expect(!books[first].owned && !files(), "a failed download leaves nothing"); }
-    fake("slow"); stop_after = 2; go(DO_READ, -1); expect(!files(), "nor does a stopped one");
-    fake("first404"); go(DO_READ, -1); expect(books[first].owned && files() == 1, "the one without pictures will do");
+    for (int i = 0; i < 6; i++) { fake(trouble[i]); go(DO_DOWNLOAD, -1); expect(!books[first].owned && !files(), "a failed download leaves nothing"); }
+    fake("slow"); stop_after = 2; go(DO_DOWNLOAD, -1); expect(!files(), "nor does a stopped one");
+    fake("first404"); go(DO_DOWNLOAD, -1); expect(books[first].owned && files() == 1, "the one without pictures will do");
     picture("5-owned");
-    expect(system("test $(wc -l < " T "/opened) = 1") == 0, "Books opened it");
+    expect(now->kind == BOOK && !have(DO_DOWNLOAD) && !have(DO_QUEUE), "it stays on the page, with nothing left to download");
     if (system("rm -f " T "/asked")) return 1;
-    go(DO_READ, -1); expect(access(T "/asked", F_OK) && system("test $(wc -l < " T "/opened) = 2") == 0, "a second time needs no Wi-Fi");
+    download(&books[first]); expect(access(T "/asked", F_OK) != 0, "a second time fetches nothing");
     if (system("mkdir -p '" DOCS "/a/b' && mv '" DOCS "/" FOLDER "'/*.epub " DOCS "/a/b/")) return 1;
-    go(DO_READ, -1); expect(access(T "/asked", F_OK) != 0, "or after it was moved");
+    download(&books[first]); expect(access(T "/asked", F_OK) != 0, "or after it was moved");
     go(DO_BACK, -1); go(DO_BACK, -1); go(DO_MINE, -1); expect(now->n == 1 && now->rows[0] == first, "it's listed as on this Kindle"); picture("6-mine");
-    go(DO_ROW, first);
     if (system("rm " DOCS "/a/b/*")) return 1;
-    fake("offline"); go(DO_READ, -1); expect(!books[first].owned, "a deleted book is noticed"); go(DO_BACK, -1); expect(!now->n, "and leaves the list"); fake("ok");
+    go(DO_ROW, first); expect(have(DO_DOWNLOAD), "a deleted one can be had again");
+    fake("offline"); go(DO_DOWNLOAD, -1); expect(!books[first].owned, "a deleted book is noticed"); go(DO_BACK, -1); expect(!now->n, "and leaves the list"); fake("ok");
     go(DO_BACK, -1); expect(now->kind == HOME, "back home");
     typed = "wells"; go(DO_SEARCH, -1); expect(now->kind == LIST && now->n > 0, "search finds something"); sane(); picture("7-search");
     typed = 0; int n = now->n; go(DO_SEARCH, -1); expect(now->n == n, "going back from typing changes nothing");
@@ -144,7 +144,7 @@ int main(int argc, char **argv) {
     expect(nqueue == 1 && books[first].queued, "the download that found no Wi-Fi was queued"); queue_drop(&books[first]);
     find_owned(); fake("offline"); int three[3];
     go(DO_START, -1);
-    for (int i = 0; i < 3; i++) { three[i] = now->rows[i]; go(DO_ROW, three[i]); if (i < 2) go(DO_QUEUE, -1); else go(DO_READ, -1); expect(books[three[i]].queued, "queued, or put there when there's no Wi-Fi"); if (!i) picture("17-queued-book"); go(DO_BACK, -1); }
+    for (int i = 0; i < 3; i++) { three[i] = now->rows[i]; go(DO_ROW, three[i]); if (i < 2) go(DO_QUEUE, -1); else go(DO_DOWNLOAD, -1); expect(books[three[i]].queued, "queued, or put there when there's no Wi-Fi"); if (!i) picture("17-queued-book"); go(DO_BACK, -1); }
     picture("18-queued-list");
     go(DO_ROW, three[0]); go(DO_QUEUE, -1); expect(!books[three[0]].queued && nqueue == 2, "and off again"); go(DO_QUEUE, -1); go(DO_BACK, -1); go(DO_BACK, -1);
     picture("19-home-queue"); sane();
@@ -157,7 +157,6 @@ int main(int argc, char **argv) {
     fake("slow"); stop_after = 2; go(DO_GET_ALL, -1); expect(nqueue == 3 && !files(), "and when stopped");
     fake("third"); go(DO_GET_ALL, -1); expect(nqueue == 1 && files() == 2 && now->n == 1, "the Wi-Fi going away keeps the last");
     fake("ok"); go(DO_GET_ALL, -1); expect(!nqueue && files() == 3 && !now->n && books[three[0]].owned, "then it's done"); picture("21-queue-empty");
-    expect(system("test $(wc -l < " T "/opened) -lt 100") == 0, "nothing opened by itself");
     go(DO_BACK, -1);
     FILE *qf = fopen(QUEUE, "w"); fprintf(qf, "%d\n999999999\n%d\n%d\nrubbish 5\n", books[three[1]].id, books[three[1]].id, books[three[2]].id); fclose(qf);
     for (int i = 0; i < nbooks; i++) books[i].queued = 0;
@@ -188,6 +187,24 @@ int main(int argc, char **argv) {
     for (int i = 0; i < 9; i++) { FILE *c = fopen(CONF, "w"); fprintf(c, "language en\nfolder %s\n", nasty[i]); fclose(c); strcpy(folder, FOLDER); load_settings(); expect(!strcmp(folder, FOLDER), nasty[i]); }
     { FILE *c = fopen(CONF, "w"); fprintf(c, "language en\n"); fclose(c); load_settings(); expect(!strcmp(folder, FOLDER), "settings from before this"); }
     go(DO_BACK, -1);
+    /* deleting */
+    if (system("find " DOCS " -name '*.epub' -delete; mkdir -p " READER_DIR)) return 1;
+    find_owned(); strcpy(folder, FOLDER); fake("ok");
+    expect(get_book(one, "") == GOT && get_book(two, "") == GOT, "two books");
+    if (system("cd '" DOCS "/Free Books' && f=$(ls | grep -F '(pg1342)') && mkdir -p ../Copy && cp \"$f\" ../Copy/ && touch " READER_DIR "/deadbeef.txt " DOCS "/mine.epub")) return 1;
+    look(DOCS "/Free Books", 0, one, where, sizeof where);
+    uint32_t hash = 2166136261u; for (char *c = where; *c; c++) hash = (hash ^ (unsigned char)*c) * 16777619u;
+    char st1[300], st2[300]; snprintf(st1, sizeof st1, READER_DIR "/%08x.txt", hash); snprintf(st2, sizeof st2, READER_DIR "/%08x.notes", hash);
+    fclose(fopen(st1, "w")); fclose(fopen(st2, "w"));
+    go(DO_MINE, -1); expect(now->n == 2, "both are in My books"); go(DO_ROW, three[0]); picture("25-delete"); sane();
+    int all = files(); spot del = {{0}}; for (int i = 0; i < nspots; i++) if (spots[i].what == DO_DELETE) del = spots[i];
+    tap(del.r.x + 50, del.r.y + 50); expect(now->asking && one->owned, "it asks first"); picture("26-asking"); sane();
+    tap(del.r.x + 50, del.r.y + 50); expect(!now->asking && one->owned && files() == all, "a double tap keeps it");
+    go(DO_DELETE, -1); go(DO_BACK, -1); expect(now->n == 2, "so does going back"); go(DO_ROW, three[0]); expect(!now->asking, "and the question is gone");
+    go(DO_DELETE, -1); go(DO_REALLY, -1); picture("27-deleted");
+    expect(!one->owned && have(DO_DOWNLOAD) && !look(DOCS, 0, one, where, sizeof where), "deleted, with its copy");
+    expect(access(st1, F_OK) && access(st2, F_OK), "and what Books kept about it"); expect(!access(READER_DIR "/deadbeef.txt", F_OK) && !access(DOCS "/mine.epub", F_OK) && two->owned, "and nothing else");
+    go(DO_BACK, -1); expect(now->n == 1, "it leaves My books"); go(DO_BACK, -1);
     /* the books with the most to say about themselves */
     int longest[3] = {0};
     for (int i = 0; i < nbooks; i++) { if (strlen(books[i].title) > strlen(books[longest[0]].title)) longest[0] = i; if (strlen(books[i].author) > strlen(books[longest[1]].author)) longest[1] = i; if (strlen(books[i].subjects) > strlen(books[longest[2]].subjects)) longest[2] = i; }
@@ -205,7 +222,7 @@ int main(int argc, char **argv) {
         spot s = spots[rand() % nspots];
         if (s.what == DO_BACK && rand() % 3) continue;
         if (s.what == DO_UPDATE && rand() % 20) continue;
-        if (s.what == DO_READ && rand() % 4) continue;
+        if (s.what == DO_DOWNLOAD && rand() % 4) continue;
         if (tap(s.r.x + rand() % s.r.w, s.r.y + rand() % s.r.h)) left++;
         sane();
     }
