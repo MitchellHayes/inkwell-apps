@@ -1,0 +1,17 @@
+inkwell-app 1
+id broadside
+name Broadside
+version 0.1.0
+editions pw4
+boards pw4
+source https://github.com/MitchellHayes/inkwell-apps/tree/9d1973b4105899baacf6e11f9ff2ba845f290bde
+provenance broadside: ./build.sh broadside with Zig 0.16.0 and unmodified Inkwell UI headers at 7a5adec5e076bedd1cb4b16a011cd8d01ca54109. LICENSES.txt copied verbatim. Release broadside-v0.1.0.
+licence MIT
+needs root Runs as root, like every Inkwell app.
+needs display Uses touch, the framebuffer, and Inkwell's sleep and frontlight handling.
+needs drive Saves games and your name in /mnt/us/broadside.
+needs network Plays another Kindle on the same Wi-Fi, unencrypted, over TCP and UDP port 2135. During a Wi-Fi game it adds a firewall rule for that port, from your network only, and removes it on exit. No internet use.
+owns /mnt/us/broadside
+file /usr/local/apps/broadside/broadside 755 e057c0409fb8ccd7266dc318eb82a7364942508a86db0c88ff45e7d55c295d62 https://github.com/MitchellHayes/inkwell-apps/releases/download/broadside-v0.1.0/broadside
+file /usr/local/apps/broadside/LICENSES.txt 644 fa6a705ed2e37ab3417f51700cb801c72f5949c087ebd574da1a54eb5a801ee0 https://github.com/MitchellHayes/inkwell-apps/releases/download/broadside-v0.1.0/LICENSES.txt
+home Broadside|drop|/usr/local/apps/broadside/broadside
