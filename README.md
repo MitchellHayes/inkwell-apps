@@ -1,0 +1,35 @@
+# Free Books for Inkwell
+
+Browse, search and download Project Gutenberg's books on a jailbroken Kindle running [Inkwell](https://github.com/pragyaangaur/inkwell).
+
+The app fetches Project Gutenberg's [weekly catalog](https://www.gutenberg.org/ebooks/offline_catalogs.html) once, about 6 MB, and keeps it on the Kindle. Browsing and searching then work without Wi-Fi. A book is downloaded only when you tap **Download and read**, and opens in Inkwell's Books.
+
+- **Search** by title, author or subject. Accents don't matter, and part of a word will do.
+- **Shelves** are Gutenberg's own categories. Each can be searched, and sorted by title, author or date.
+- **Start here** is a list of well-known books.
+- **Update** fetches a newer catalog. Nothing updates by itself.
+
+Books are saved in `documents/Free Books`. You can move them within `documents`, but keep the `(pg1342)` in the name, which is how the app knows them.
+
+## Over SSH
+
+```sh
+freebooks --update           # fetch the catalog
+freebooks --check "h g wells"
+freebooks --get 35
+```
+
+## Building
+
+You need git and Zig 0.16.0 (`pip install ziglang==0.16.0`).
+
+```sh
+./build.sh                   # makes out/freebooks
+./test.sh pg_catalog.csv     # Linux only
+```
+
+## Notes
+
+This app is not affiliated with Project Gutenberg. Their books are in the public domain in the USA; elsewhere, check your local law.
+
+MIT licensed. `LICENSES.txt` has the notices for the code built into the program. This app was written with Claude.

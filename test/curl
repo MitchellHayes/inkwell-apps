@@ -1,0 +1,11 @@
+#!/bin/sh
+# Stands in for curl in the tests. $FAKE says how it goes; the address it was
+# asked for is added to $T/asked.
+while [ $# -gt 1 ]; do [ "$1" = -o ] && out=$2; shift; done
+echo "$1" >> "$T/asked"
+say() { printf %s "$1"; exit "$2"; }
+case "$FAKE" in
+    404) say 404 22;; first404) case "$1" in *.epub.images) say 404 22;; esac;; 403) say 403 22;; offline) say 000 6;; cert) say 000 60;;
+    full) echo x > "$out"; say 200 23;; portal) echo "<html>Log in" > "$out"; say 200 0;; slow) echo x > "$out"; exec sleep 30;; esac
+case "$1" in *pg_catalog.csv.gz) cp "$T/catalog.gz" "$out";; *) printf 'PK\003\004book' > "$out";; esac
+say 200 0

@@ -1,0 +1,165 @@
+/* Plays the real app without a Kindle: taps go in as events, curl and Books
+ * are stand-ins, and each screen update is copied onto a pretend panel, so
+ * anything drawn but not sent shows up. Usage: play FOLDER [PICTURES] */
+#include <stdarg.h>
+#define NO_MAIN
+#ifdef __arm__
+#define VA_START(a) va_start(a, request)
+#else
+#define VA_START(a) va_start(a, req)
+#endif
+#define T "/tmp/free-books-play"
+#define HOME_DIR T "/free-books"
+#define DOCS T "/documents"
+#define BOOKS_APP T "/bin/books"
+#ifndef CAT_MIN_BOOKS
+#define CAT_MIN_BOOKS 3
+#endif
+#include "ui.h"
+static event test_wait(int ms);
+static int test_ask(const char *title, const char *prompt, char *buf, int n, int secret);
+#define WAIT test_wait
+#define ASK test_ask
+#define PAUSE(s) (void)0
+#include "../src/freebooks.c"
+static unsigned char *panel;
+static int bad, checks, stop_after = -1;
+static const char *typed; /* 0 is going back */
+static event test_wait(int ms) {
+    usleep(ms > 0 ? 3000 : 0);
+    if (stop_after >= 0 && stop_after-- == 0) return (event){EV_TAP, 5, 5, 5, 5};
+    return (event){EV_NONE, 0, 0, 0, 0};
+}
+static int test_ask(const char *title, const char *prompt, char *buf, int n, int secret) {
+    (void)title; (void)prompt; (void)secret;
+    if (!typed) return 0;
+    snprintf(buf, n, "%s", typed);
+    return 1;
+}
+#ifdef __GLIBC__
+int ioctl(int fd, unsigned long req, ...) {
+#else
+int ioctl(int fd, int request, ...) {
+    unsigned req = (unsigned)request;
+#endif
+    va_list a; VA_START(a); void *p = va_arg(a, void *); va_end(a);
+    (void)fd;
+    if (req == MXCFB_SEND_UPDATE_PW4) {
+        struct mxcfb_update_data_pw4 *u = p;
+        for (unsigned y = u->region.top; y < u->region.top + u->region.height; y++) memcpy(panel + y * W + u->region.left, fb + y * PITCH + u->region.left, u->region.width);
+        return 0;
+    }
+    if (req == MXCFB_WAIT_FOR_UPDATE_COMPLETE) return 0;
+    errno = ENOTTY;
+    return -1;
+}
+static void expect(int ok, const char *what) { checks++; if (!ok) { bad++; printf("FAIL %s\n", what); } }
+static const char *dir;
+static void picture(const char *name) {
+    if (!dir) return;
+    char p[300]; snprintf(p, sizeof p, "%s/%s.pgm", dir, name);
+    FILE *f = fopen(p, "wb"); fprintf(f, "P5 %d %d 255\n", W, H); fwrite(panel, 1, (size_t)W * H, f); fclose(f);
+}
+static int tap(int x, int y) {
+    app_event((event){EV_DOWN, x, y, x, y});
+    int r = app_event((event){EV_TAP, x, y, x, y});
+    expect(!pressed.px, "nothing stays pressed");
+    if (!r) expect(!memcmp(panel, fb, (size_t)W * H), "the panel shows what was drawn");
+    return r;
+}
+static int go(int what, int arg) { /* taps the button that does this */
+    for (int i = 0; i < nspots; i++) if (spots[i].what == what && (arg < 0 || spots[i].arg == arg)) return tap(spots[i].r.x + spots[i].r.w / 2, spots[i].r.y + spots[i].r.h / 2);
+    expect(0, "the button is there"); printf("  (%d %d on page %d)\n", what, arg, now->kind);
+    return 0;
+}
+static int have(int what) { for (int i = 0; i < nspots; i++) if (spots[i].what == what) return 1; return 0; }
+static int files(void) { FILE *f = popen("find " DOCS " -type f | wc -l", "r"); int n = -1; if (fscanf(f, "%d", &n) != 1) n = -1; pclose(f); return n; }
+static void fake(const char *how) { setenv("FAKE", how, 1); }
+static void sane(void) {
+    expect(at >= 0 && at < DEPTH, "the page is one we have");
+    if (now->kind == LIST) { expect(now->top >= 0 && (now->top < now->n || !now->n), "the list is somewhere real"); for (int i = 0; i < now->n; i++) if (now->rows[i] < 0 || now->rows[i] >= nbooks) { expect(0, "a row is a book"); break; } }
+    for (int i = 0; i < nspots; i++) {
+        rect a = spots[i].r;
+        if (a.x < 0 || a.y < 0 || a.x + a.w > W || a.y + a.h > H) { expect(0, "buttons are on the page"); printf("  %d on page %d\n", spots[i].what, now->kind); }
+        for (int j = 0; j < i; j++) { rect b = spots[j].r; if (a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h) { expect(0, "buttons don't overlap"); printf("  %d and %d on page %d\n", spots[i].what, spots[j].what, now->kind); } }
+    }
+}
+
+int main(int argc, char **argv) {
+    if (argc < 2) return 1;
+    dir = argc > 2 ? argv[2] : 0;
+    char cmd[900];
+    snprintf(cmd, sizeof cmd, "rm -rf " T " && mkdir -p " T "/bin && cp '%s/curl' " T "/bin/ && gzip -c '%s' > " T "/catalog.gz && printf '#!/bin/sh\\necho \"$1\" >> " T "/opened\\n' > " T "/bin/books && chmod +x " T "/bin/books", argv[1], getenv("CATALOG"));
+    if (system(cmd)) return 1;
+    snprintf(cmd, sizeof cmd, T "/bin:%s", getenv("PATH"));
+    setenv("PATH", cmd, 1); setenv("T", T, 1); setenv("TZ", "UTC", 1);
+    W = 1072; H = 1448; PITCH = W;
+    fb = malloc((size_t)PITCH * H); panel = malloc((size_t)W * H);
+    memset(fb, 255, (size_t)PITCH * H); memset(panel, 255, (size_t)W * H);
+    fbfd = 0; board_is_pw4 = 1; pw4_release = 1;
+    if (fonts_load()) return 1;
+    app_start();
+    expect(!nbooks && have(DO_UPDATE), "it starts by asking for the catalog"); picture("1-first");
+    static const char *const trouble[] = {"404", "403", "offline", "cert", "full", "portal"};
+    static const int rcs[] = {NO_FILE, BUSY, NO_WIFI, NOT_SAFE, DRIVE_FULL, NOT_RIGHT};
+    for (int i = 0; i < 6; i++) { fake(trouble[i]); go(DO_UPDATE, -1); expect(!nbooks, "no catalog when it fails"); fake(trouble[i]); expect(update_catalog() == rcs[i], trouble[i]); }
+    draw();
+    fake("slow"); stop_after = 3; go(DO_UPDATE, -1); expect(!nbooks, "a tap stops it");
+    fake("ok"); go(DO_UPDATE, -1); expect(nbooks > 3, "the catalog arrives"); picture("2-home"); sane();
+    expect(access(ZIPPED, F_OK) != 0, "the zipped one is thrown away");
+    int had = nbooks;
+    fake("portal"); go(DO_UPDATE, -1); expect(nbooks == had, "a failed update keeps the old catalog"); fake("ok");
+    go(DO_START, -1); sane(); picture("3-start");
+    int first = now->rows[0];
+    go(DO_ROW, first); sane(); picture("4-book");
+    for (int i = 0; i < 6; i++) { fake(trouble[i]); go(DO_READ, -1); expect(!books[first].owned && !files(), "a failed download leaves nothing"); }
+    fake("slow"); stop_after = 2; go(DO_READ, -1); expect(!files(), "nor does a stopped one");
+    fake("first404"); go(DO_READ, -1); expect(books[first].owned && files() == 1, "the one without pictures will do");
+    picture("5-owned");
+    expect(system("test $(wc -l < " T "/opened) = 1") == 0, "Books opened it");
+    if (system("rm -f " T "/asked")) return 1;
+    go(DO_READ, -1); expect(access(T "/asked", F_OK) && system("test $(wc -l < " T "/opened) = 2") == 0, "a second time needs no Wi-Fi");
+    if (system("mkdir -p '" DOCS "/a/b' && mv '" SAVE_TO "'/*.epub " DOCS "/a/b/")) return 1;
+    go(DO_READ, -1); expect(access(T "/asked", F_OK) != 0, "or after it was moved");
+    go(DO_BACK, -1); go(DO_BACK, -1); go(DO_MINE, -1); expect(now->n == 1 && now->rows[0] == first, "it's listed as on this Kindle"); picture("6-mine");
+    go(DO_ROW, first);
+    if (system("rm " DOCS "/a/b/*")) return 1;
+    fake("offline"); go(DO_READ, -1); expect(!books[first].owned, "a deleted book is noticed"); go(DO_BACK, -1); expect(!now->n, "and leaves the list"); fake("ok");
+    go(DO_BACK, -1); expect(now->kind == HOME, "back home");
+    typed = "wells"; go(DO_SEARCH, -1); expect(now->kind == LIST && now->n > 0, "search finds something"); sane(); picture("7-search");
+    typed = 0; int n = now->n; go(DO_SEARCH, -1); expect(now->n == n, "going back from typing changes nothing");
+    typed = "zzzzqq"; go(DO_SEARCH, -1); expect(!now->n, "nothing found"); picture("8-nothing");
+    typed = ""; go(DO_SEARCH, -1); expect(now->kind == HOME, "clearing the search goes home");
+    go(DO_SHELF, 0); sane(); picture("9-shelf"); n = now->n;
+    typed = "love"; go(DO_SEARCH, -1); expect(now->n <= n, "searching a shelf"); typed = ""; go(DO_SEARCH, -1); expect(now->n == n, "and clearing that");
+    go(DO_SORT, -1); expect(now->sort == SORT_TITLE, "by title");
+    if (have(DO_JUMP)) { go(DO_JUMP, -1); sane(); picture("10-jump"); go(DO_LETTER, 'm'); sane(); picture("11-by-title"); }
+    while (at) go(DO_BACK, -1);
+    go(DO_LANGS, -1); sane(); picture("12-language"); go(DO_LANG, 2); picture("13-second-language"); go(DO_SHELF, 0); for (int i = 0; i < now->n; i++) if (!lang_has(books[now->rows[i]].lang, lang_now)) { expect(0, "only that language"); break; }
+    char was[8]; strcpy(was, lang_now); strcpy(lang_now, "en"); load_settings(); expect(!strcmp(was, lang_now), "the language is kept");
+    go(DO_BACK, -1); go(DO_LANGS, -1); go(DO_LANG, 1);
+    go(DO_NEWEST, -1); sane(); picture("14-newest"); go(DO_ROW, -1); picture("15-new-book"); go(DO_BACK, -1); go(DO_BACK, -1);
+    /* the books with the most to say about themselves */
+    int longest[3] = {0};
+    for (int i = 0; i < nbooks; i++) { if (strlen(books[i].title) > strlen(books[longest[0]].title)) longest[0] = i; if (strlen(books[i].author) > strlen(books[longest[1]].author)) longest[1] = i; if (strlen(books[i].subjects) > strlen(books[longest[2]].subjects)) longest[2] = i; }
+    for (int i = 0; i < 3; i++) { char nm[20]; snprintf(nm, sizeof nm, "16-long-%d", i); page_push((page){.kind = BOOK, .arg = longest[i]}); draw(); sane(); picture(nm); page_pop(); }
+    draw();
+    /* anything, in any order */
+    static const char *const words[] = {"dog", "wells", "a", "the love of", "", "?", "zzz", "austen", "h g", "o'"};
+    static const char *const nets[] = {"ok", "ok", "ok", "404", "first404", "offline", "portal"};
+    srand(7);
+    int left = 0, many = getenv("TAPS") ? atoi(getenv("TAPS")) : 4000;
+    for (int i = 0; i < many; i++) {
+        int k = rand() % 25;
+        typed = k ? words[rand() % 10] : 0;
+        fake(nets[rand() % 7]);
+        spot s = spots[rand() % nspots];
+        if (s.what == DO_BACK && rand() % 3) continue;
+        if (s.what == DO_UPDATE && rand() % 20) continue;
+        if (s.what == DO_READ && rand() % 4) continue;
+        if (tap(s.r.x + rand() % s.r.w, s.r.y + rand() % s.r.h)) left++;
+        sane();
+    }
+    printf("%d random taps, left %d times, %d books saved; %d checks, %d failed\n", many, left, files(), checks, bad);
+    return bad != 0;
+}
