@@ -43,6 +43,6 @@ From the top of the repository, `./build.sh broadside` and `./test.sh broadside`
 
 ## Status
 
-Early. It's tested on a computer, but nobody has played a match on two Kindles yet.
+Played over Wi-Fi on two Paperwhite 4s: finding the host, a whole match, sleeping either Kindle mid-game, firing at a sleeping one, and quitting then continuing.
 
 MIT licensed. `LICENSES.txt` has the notices for the code built into the program. This app was written with Claude.
