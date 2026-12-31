@@ -13,7 +13,22 @@ The app fetches Project Gutenberg's [weekly catalog](https://www.gutenberg.org/e
 
 Books are saved in `documents/Free Books`. To change that, open **My books** and tap **Save folder**. It offers `documents` and the folders up to two deep in it, since those are the ones Books looks in. You can also move books around in there, but keep the `(pg1342)` in the name, which is how the app knows them.
 
+| | | |
+|---|---|---|
+| ![The first page](docs/home.png) | ![A book](docs/book.png) | ![The queue](docs/queue.png) |
+
+## Installing
+
+It needs a Paperwhite 4 with Inkwell 1.9.0. In Inkwell's Terminal, or over SSH:
+
+```sh
+inkwell-apps catalogs add https://raw.githubusercontent.com/MitchellHayes/inkwell-apps/main/catalog
+inkwell-apps install free-books --yes --unreviewed
+```
+
 ## Over SSH
+
+The program is `/usr/local/apps/free-books/freebooks`:
 
 ```sh
 freebooks --update           # fetch the catalog
@@ -24,12 +39,7 @@ freebooks --queue            # download what's queued
 
 ## Building
 
-You need git and Zig 0.16.0 (`pip install ziglang==0.16.0`).
-
-```sh
-./build.sh                   # makes out/freebooks
-./test.sh pg_catalog.csv     # Linux only
-```
+From the top of the repository, `./build.sh free-books` and `./test.sh free-books`. The tests use a small part of the catalog, or all of it if you give them [pg_catalog.csv](https://www.gutenberg.org/cache/epub/feeds/pg_catalog.csv).
 
 ## Notes
 

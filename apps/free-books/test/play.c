@@ -1,13 +1,7 @@
 /* Plays the real app without a Kindle: taps go in as events, curl is
  * a stand-in, and each screen update is copied onto a pretend panel, so
  * anything drawn but not sent shows up. Usage: play FOLDER [PICTURES] */
-#include <stdarg.h>
 #define NO_MAIN
-#ifdef __arm__
-#define VA_START(a) va_start(a, request)
-#else
-#define VA_START(a) va_start(a, req)
-#endif
 #define T "/tmp/free-books-play"
 #define HOME_DIR T "/free-books"
 #define DOCS T "/documents"
@@ -22,8 +16,8 @@ static int test_ask(const char *title, const char *prompt, char *buf, int n, int
 #define ASK test_ask
 #define PAUSE(s) (void)0
 #include "../src/freebooks.c"
-static unsigned char *panel;
-static int bad, checks, stop_after = -1;
+#include "testscreen.h"
+static int stop_after = -1;
 static const char *typed; /* 0 is going back */
 static event test_wait(int ms) {
     usleep(ms > 0 ? 3000 : 0);
@@ -35,37 +29,6 @@ static int test_ask(const char *title, const char *prompt, char *buf, int n, int
     if (!typed) return 0;
     snprintf(buf, n, "%s", typed);
     return 1;
-}
-#ifdef __GLIBC__
-int ioctl(int fd, unsigned long req, ...) {
-#else
-int ioctl(int fd, int request, ...) {
-    unsigned req = (unsigned)request;
-#endif
-    va_list a; VA_START(a); void *p = va_arg(a, void *); va_end(a);
-    (void)fd;
-    if (req == MXCFB_SEND_UPDATE_PW4) {
-        struct mxcfb_update_data_pw4 *u = p;
-        for (unsigned y = u->region.top; y < u->region.top + u->region.height; y++) memcpy(panel + y * W + u->region.left, fb + y * PITCH + u->region.left, u->region.width);
-        return 0;
-    }
-    if (req == MXCFB_WAIT_FOR_UPDATE_COMPLETE) return 0;
-    errno = ENOTTY;
-    return -1;
-}
-static void expect(int ok, const char *what) { checks++; if (!ok) { bad++; printf("FAIL %s\n", what); } }
-static const char *dir;
-static void picture(const char *name) {
-    if (!dir) return;
-    char p[300]; snprintf(p, sizeof p, "%s/%s.pgm", dir, name);
-    FILE *f = fopen(p, "wb"); fprintf(f, "P5 %d %d 255\n", W, H); fwrite(panel, 1, (size_t)W * H, f); fclose(f);
-}
-static int tap(int x, int y) {
-    app_event((event){EV_DOWN, x, y, x, y});
-    int r = app_event((event){EV_TAP, x, y, x, y});
-    expect(!pressed.px, "nothing stays pressed");
-    if (!r) expect(!memcmp(panel, fb, (size_t)W * H), "the panel shows what was drawn");
-    return r;
 }
 static int go(int what, int arg) { /* taps the button that does this */
     for (int i = 0; i < nspots; i++) if (spots[i].what == what && (arg < 0 || spots[i].arg == arg)) return tap(spots[i].r.x + spots[i].r.w / 2, spots[i].r.y + spots[i].r.h / 2);
@@ -87,17 +50,12 @@ static void sane(void) {
 
 int main(int argc, char **argv) {
     if (argc < 2) return 1;
-    dir = argc > 2 ? argv[2] : 0;
     char cmd[900];
     snprintf(cmd, sizeof cmd, "rm -rf " T " && mkdir -p " T "/bin && cp '%s/curl' " T "/bin/ && gzip -c '%s' > " T "/catalog.gz", argv[1], getenv("CATALOG"));
     if (system(cmd)) return 1;
     snprintf(cmd, sizeof cmd, T "/bin:%s", getenv("PATH"));
     setenv("PATH", cmd, 1); setenv("T", T, 1); setenv("TZ", "UTC", 1);
-    W = 1072; H = 1448; PITCH = W;
-    fb = malloc((size_t)PITCH * H); panel = malloc((size_t)W * H);
-    memset(fb, 255, (size_t)PITCH * H); memset(panel, 255, (size_t)W * H);
-    fbfd = 0; board_is_pw4 = 1; pw4_release = 1;
-    if (fonts_load()) return 1;
+    if (screen_begin(argc > 2 ? argv[2] : 0)) return 1;
     app_start();
     expect(!nbooks && have(DO_UPDATE), "it starts by asking for the catalog"); picture("1-first");
     static const char *const trouble[] = {"404", "403", "offline", "cert", "full", "portal"};
@@ -226,6 +184,6 @@ int main(int argc, char **argv) {
         if (tap(s.r.x + rand() % s.r.w, s.r.y + rand() % s.r.h)) left++;
         sane();
     }
-    printf("%d random taps, left %d times, %d books saved; %d checks, %d failed\n", many, left, files(), checks, bad);
-    return bad != 0;
+    printf("%d random taps, left %d times, %d books saved\n", many, left, files());
+    return screen_end();
 }

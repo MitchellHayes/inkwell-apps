@@ -34,7 +34,7 @@ A level is the hardest step you need to finish the puzzle, not the number of clu
 It needs a Paperwhite 4 with Inkwell 1.9.0. In Inkwell's Terminal, or over SSH:
 
 ```sh
-inkwell-apps catalogs add https://raw.githubusercontent.com/MitchellHayes/inkwell-sudoku/main/catalog
+inkwell-apps catalogs add https://raw.githubusercontent.com/MitchellHayes/inkwell-apps/main/catalog
 inkwell-apps show sudoku
 inkwell-apps install sudoku --yes --unreviewed
 ```
@@ -43,14 +43,7 @@ inkwell-apps install sudoku --yes --unreviewed
 
 ## Building
 
-You need git and Zig 0.16.0 (`pip install ziglang==0.16.0`).
-
-```sh
-./build.sh   # makes out/sudoku
-./test.sh    # Linux only
-```
-
-`build.sh` fetches Inkwell's UI headers at a fixed commit and prints the SHA-256, which matches the release. The tests check that puzzles have one solution and the right level. Then they play the app with thousands of random taps on a pretend e-ink screen that ghosts where the real one does.
+From the top of the repository, `./build.sh sudoku` and `./test.sh sudoku`. The tests check that puzzles have one solution and the right level. Then they play the app with thousands of random taps on a pretend e-ink screen that ghosts where the real one does.
 
 - `src/engine.h` makes, solves and grades puzzles. It has no dependencies.
 - `src/sudoku.c` is the app, on Inkwell's `ui.h`.
