@@ -30,7 +30,7 @@
 #define QUEUE HOME_DIR "/queue.txt"
 #define FOLDER "Free Books" /* inside documents, until another is chosen */
 #define SITE "https://www.gutenberg.org"
-#define AGENT "inkwell-free-books/0.5.1 (+https://github.com/MitchellHayes/inkwell-apps)"
+#define AGENT "inkwell-free-books/1.0.0 (+https://github.com/MitchellHayes/inkwell-apps)"
 
 /* ---- downloading -------------------------------------------------------------- */
 
