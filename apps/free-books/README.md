@@ -7,11 +7,11 @@ The app fetches Project Gutenberg's [weekly catalog](https://www.gutenberg.org/e
 - **Search** by title, author or subject. Accents don't matter, and part of a word will do.
 - **Shelves** are Gutenberg's own categories. Each can be searched, and sorted by title, author or date.
 - **Queue** a book with or without Wi-Fi, then download everything queued in one tap. If a download finds no Wi-Fi, the book is queued for you.
-- **Delete** a downloaded book from its page. Its reading place, highlights and notes in Books go too, as they do when you delete it in Books.
+- **Delete** a downloaded book from its page. It shows which file it will delete, and asks first. That file's reading place, highlights and notes in Books go too, as they do when you delete it in Books. If you have several copies, you pick one from a list that shows how far you got in each and what you highlighted. The others stay, with their notes.
 - **Start here** is a list of well-known books.
 - **Update** fetches a newer catalog. Nothing updates by itself.
 
-Books are saved in `documents/Free Books`. To change that, open **My books** and tap **Save folder**. It offers `documents` and the folders up to two deep in it, since those are the ones Books looks in. You can also move books around in there, but keep the `(pg1342)` in the name, which is how the app knows them.
+Books are saved in `documents/Free Books`. A download never replaces a file that is already there: the app offers to save it under another name. To change that, open **My books** and tap **Save folder**. It offers `documents` and the folders up to two deep in it, since those are the ones Books looks in. You can also move books around in there, but keep the `(pg1342)` in the name, which is how the app knows them.
 
 | | | |
 |---|---|---|

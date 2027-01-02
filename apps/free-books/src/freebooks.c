@@ -30,11 +30,11 @@
 #define QUEUE HOME_DIR "/queue.txt"
 #define FOLDER "Free Books" /* inside documents, until another is chosen */
 #define SITE "https://www.gutenberg.org"
-#define AGENT "inkwell-free-books/1.0.0 (+https://github.com/MitchellHayes/inkwell-apps)"
+#define AGENT "inkwell-free-books/1.0.1 (+https://github.com/MitchellHayes/inkwell-apps)"
 
 /* ---- downloading -------------------------------------------------------------- */
 
-enum { GOT = 0, STOPPED = -1, NO_FILE = -2, BUSY = -3, NO_WIFI = -4, NOT_SAFE = -5, DRIVE_FULL = -6, NOT_RIGHT = -7, NO_FOLDER = -8 };
+enum { GOT = 0, STOPPED = -1, NO_FILE = -2, BUSY = -3, NO_WIFI = -4, NOT_SAFE = -5, DRIVE_FULL = -6, NOT_RIGHT = -7, NO_FOLDER = -8, IN_THE_WAY = -9 };
 static int headless, sleep_after;
 
 /* Fetches url into out with curl. On the screen, what and the size so far
@@ -100,6 +100,7 @@ static const char *why(int rc) {
     case NOT_SAFE: return "No secure connection. Is the date right?";
     case DRIVE_FULL: return "The Kindle's drive is full.";
     case NO_FOLDER: return "Can't save there. Pick another folder.";
+    case IN_THE_WAY: return "That file is already there.";
     case NOT_RIGHT: return "That wasn't the right file. Try later.";
     }
     return "No answer. Is Wi-Fi on?";
@@ -156,8 +157,13 @@ static int update_catalog(void) {
 
 /* ---- books on the Kindle -------------------------------------------------------- */
 
+#define COPIES_MAX 50
+static char copies[COPIES_MAX][700];
+static int ncopies;
+
 /* Looks through documents for books this app saved, wherever they have been
- * moved. With b set, puts the path of that one in path and returns 1. */
+ * moved. With b set, puts the path of that one in path and returns 1, or
+ * with no path, adds every copy of it to copies. */
 static int look(const char *dir, int depth, const book *b, char *path, int n) {
     DIR *d = opendir(dir);
     struct dirent *de;
@@ -170,7 +176,9 @@ static int look(const char *dir, int depth, const book *b, char *path, int n) {
         if (snprintf(p, sizeof p, "%s/%s", dir, de->d_name) >= (int)sizeof p || lstat(p, &st)) continue;
         if (S_ISDIR(st.st_mode)) { if (depth < 3) found = look(p, depth + 1, b, path, n); }
         else if (S_ISREG(st.st_mode) && id && st.st_size > 0) {
-            if (b) { if (b->id == id) { snprintf(path, n, "%s", p); found = 1; } }
+            if (b && b->id != id) continue;
+            if (b && path) { snprintf(path, n, "%s", p); found = 1; }
+            else if (b) { if (ncopies < COPIES_MAX) snprintf(copies[ncopies++], sizeof *copies, "%s", p); }
             else { book *o = cat_find(id); if (o) o->owned = 1; }
         }
     }
@@ -182,25 +190,65 @@ static void find_owned(void) {
     look(DOCS, 0, 0, 0, 0);
 }
 
-/* Deletes b, every copy of it, and what Inkwell's Books kept about each: the
- * place, highlights, notes and cover. Books files those under a hash of the
- * path (state_path and delete_book in its source). 0 when none is left. */
-static int delete_book(book *b) {
-    static const char *const kept[] = {".txt", ".meta", ".notes", ".cover", ".finished"};
-    char path[700], p[800];
-    int bad = 0;
-    for (int i = 0; i < 50 && look(DOCS, 0, b, path, sizeof path); i++) {
-        if (unlink(path)) { bad = 1; break; }
-        uint32_t h = 2166136261u;
-        for (const char *c = path; *c; c++) h = (h ^ (unsigned char)*c) * 16777619u;
-        for (int k = 0; k < 5; k++) {
-            snprintf(p, sizeof p, READER_DIR "/%08lx%s", (unsigned long)h, kept[k]);
-            unlink(p);
-        }
+static int copy_cmp(const void *a, const void *b) { return strcmp(a, b); }
+/* Every file with b's number, which may be copies the owner made. */
+static int find_copies(const book *b) {
+    ncopies = 0;
+    look(DOCS, 0, b, 0, 0);
+    qsort(copies, ncopies, sizeof *copies, copy_cmp);
+    return ncopies;
+}
+
+/* What Inkwell's Books keeps about the file at path is in files named with a
+ * hash of it (state_path and delete_book in its source). */
+static void kept_path(const char *path, const char *ext, char *out, int n) {
+    uint32_t h = 2166136261u;
+    for (const char *c = path; *c; c++) h = (h ^ (unsigned char)*c) * 16777619u;
+    snprintf(out, n, READER_DIR "/%08lx%s", (unsigned long)h, ext);
+}
+
+/* Says what the reader would lose with the file at path, such as
+ * "page 42 of 600, 3 highlights". Returns 0, and "", when that is nothing. */
+static int kept_in(const char *path, char *out, int n) {
+    char p[800], l[2048];
+    int page = 0, pages = 0, marks = 0, lights = 0, k = 0, v;
+    out[0] = 0;
+    kept_path(path, ".txt", p, sizeof p);
+    FILE *f = fopen(p, "r");
+    while (f && fgets(l, sizeof l, f)) {
+        if (sscanf(l, "page %d", &v) == 1) page = v; /* counted from 0 */
+        else if (sscanf(l, "pages %d", &v) == 1) pages = v;
+        else if (!strncmp(l, "mark ", 5)) marks++;
     }
-    sync();
+    if (f) fclose(f);
+    kept_path(path, ".notes", p, sizeof p);
+    int notes = access(p, F_OK) == 0;
+    if ((f = fopen(p, "r"))) {
+        while (fgets(l, sizeof l, f)) lights += !strncmp(l, "h\t", 2);
+        fclose(f);
+    }
+    kept_path(path, ".finished", p, sizeof p);
+    if (access(p, F_OK) == 0) k += snprintf(out + k, n - k, "finished");
+    if (page > 0) k += snprintf(out + k, n - k, pages > page ? "%spage %d of %d" : "%spage %d", k ? ", " : "", page + 1, pages);
+    if (marks) k += snprintf(out + k, n - k, "%s%d bookmark%s", k ? ", " : "", marks, marks == 1 ? "" : "s");
+    if (lights) k += snprintf(out + k, n - k, "%s%d highlight%s", k ? ", " : "", lights, lights == 1 ? "" : "s");
+    else if (notes) k += snprintf(out + k, n - k, "%shighlights", k ? ", " : ""); /* there, but not as expected */
+    return k > 0;
+}
+
+/* Deletes the one file at path, and what Books kept about it: the place,
+ * highlights, notes and cover. Other copies of the book and their notes are
+ * left alone. 0 when it is gone. */
+static int delete_file(const char *path) {
+    static const char *const kept[] = {".txt", ".meta", ".notes", ".cover", ".finished"};
+    char p[800];
+    int bad = unlink(path);
+    if (!bad) {
+        for (int k = 0; k < 5; k++) { kept_path(path, kept[k], p, sizeof p); unlink(p); }
+        sync();
+    }
     find_owned();
-    return bad || b->owned ? -1 : 0;
+    return bad;
 }
 
 /* An EPUB is a zip file. A login page from the Wi-Fi is not. */
@@ -263,14 +311,45 @@ static int queue_count(void) {
     return n;
 }
 
-static int get_book(book *b, const char *what) {
-    char name[300], path[700], part[720], url[200];
-    static const char *const kinds[] = {"epub.images", "epub.noimages"}; /* EPUB 2, which they make for e-readers */
-    if (folder_make(folder, path, sizeof path)) return NO_FOLDER;
+/* Moves a finished download to path, unless something is there already. A FAT
+ * drive can't refuse that in one step, so this first makes an empty file,
+ * which fails if the name is taken, and then replaces only that. */
+static int put_new(const char *part, const char *path) {
+    int f = open(path, O_WRONLY | O_CREAT | O_EXCL, 0644);
+    if (f < 0) return errno == EEXIST ? IN_THE_WAY : DRIVE_FULL;
+    close(f);
+    if (!rename(part, path)) return GOT;
+    unlink(path);
+    return DRIVE_FULL;
+}
+
+/* The path b is saved at, in the folder chosen. With nth over 1 the name has
+ * that number in it, before the (pg1342) that the app knows its books by. */
+static int book_path(const book *b, int nth, char *path, int n) {
+    char name[300], num[20] = "";
+    if (folder_make(folder, path, n)) return NO_FOLDER;
     cat_file_name(b, name, sizeof name);
-    size_t l = strlen(path);
-    snprintf(path + l, sizeof path - l, "/%s", name);
-    snprintf(part, sizeof part, "%s.part", path); /* Books doesn't show these */
+    int l = (int)strlen(path), stem = (int)(strrchr(name, '(') - name);
+    if (nth > 1) snprintf(num, sizeof num, "%d ", nth);
+    snprintf(path + l, n - l, "/%.*s%s%s", stem, name, num, name + stem);
+    return 0;
+}
+/* The first such number that no file has, or 0. */
+static int free_nth(const book *b) {
+    char path[700];
+    struct stat st;
+    for (int i = 2; i < 100; i++) if (!book_path(b, i, path, sizeof path) && lstat(path, &st) && errno == ENOENT) return i;
+    return 0;
+}
+
+static int get_book_as(book *b, const char *what, int nth) {
+    char path[700], part[200], url[200];
+    struct stat st;
+    static const char *const kinds[] = {"epub.images", "epub.noimages"}; /* EPUB 2, which they make for e-readers */
+    if (book_path(b, nth, path, sizeof path)) return NO_FOLDER;
+    if (!lstat(path, &st)) return IN_THE_WAY;
+    make_folder(HOME_DIR);
+    snprintf(part, sizeof part, HOME_DIR "/pg%d.part", b->id); /* the same drive, so it can be renamed into place */
     int rc = NO_FILE;
     for (int i = 0; i < 2 && rc == NO_FILE; i++) {
         snprintf(url, sizeof url, SITE "/ebooks/%d.%s", b->id, kinds[i]);
@@ -280,19 +359,23 @@ static int get_book(book *b, const char *what) {
     if (!is_epub(part)) { unlink(part); return NOT_RIGHT; }
     int f = open(part, O_RDONLY);
     if (f >= 0) { fsync(f); close(f); }
-    if (rename(part, path)) { unlink(part); return DRIVE_FULL; }
+    if ((rc = put_new(part, path))) { unlink(part); return rc; }
     sync();
     b->owned = 1;
     queue_drop(b);
     return GOT;
 }
 
-/* Downloads what is queued, in order. A book with no EPUB is passed over and
- * stays. Anything else that goes wrong would go wrong for the next one too,
- * so it stops there, and the rest stay for another time. */
-static int get_queue(int *got, int *none) {
+static int get_book(book *b, const char *what) { return get_book_as(b, what, 1); }
+
+/* Downloads what is queued, in order. A book with no EPUB, or with a file
+ * in its way, is passed over and stays. Anything else that goes wrong would
+ * go wrong for the next one too, so it stops there, and the rest stay for
+ * another time. */
+static int get_queue(int *got, int *none, int *blocked) {
     int ids[QUEUE_MAX], n = 0, rc = GOT, asked = 0;
-    *got = *none = 0;
+    *got = *none = *blocked = 0;
+    find_owned();
     for (int i = 0; i < nqueue; i++) if (cat_find(queue[i])) ids[n++] = queue[i];
     for (int i = 0; i < n; i++) {
         book *b = cat_find(ids[i]);
@@ -308,7 +391,7 @@ static int get_queue(int *got, int *none) {
         }
         snprintf(what, sizeof what, "Book %d of %d", i + 1, n);
         rc = get_book(b, what);
-        if (rc == NO_FILE) { (*none)++; rc = GOT; continue; }
+        if (rc == NO_FILE || rc == IN_THE_WAY) { ++*(rc == NO_FILE ? none : blocked); rc = GOT; continue; }
         if (rc) return rc;
         (*got)++;
     }
@@ -350,11 +433,12 @@ static const char *lang_name(const char *code) {
 
 /* ---- pages -------------------------------------------------------------------------- */
 
-enum { HOME, LIST, BOOK, LANGS, JUMP, FOLDERS };
-enum { DO_BACK, DO_SEARCH, DO_SORT, DO_PREV, DO_NEXT, DO_JUMP, DO_ROW, DO_SHELF, DO_START, DO_NEWEST, DO_MINE, DO_LANGS, DO_LANG, DO_UPDATE, DO_LETTER, DO_DOWNLOAD, DO_MORE, DO_QUEUE, DO_QUEUED, DO_GET_ALL, DO_FOLDERS, DO_FOLDER, DO_NEW_FOLDER, DO_DELETE, DO_KEEP, DO_REALLY };
+enum { HOME, LIST, BOOK, LANGS, JUMP, FOLDERS, COPIES };
+enum { DO_BACK, DO_SEARCH, DO_SORT, DO_PREV, DO_NEXT, DO_JUMP, DO_ROW, DO_SHELF, DO_START, DO_NEWEST, DO_MINE, DO_LANGS, DO_LANG, DO_UPDATE, DO_LETTER, DO_DOWNLOAD, DO_MORE, DO_QUEUE, DO_QUEUED, DO_GET_ALL, DO_FOLDERS, DO_FOLDER, DO_NEW_FOLDER, DO_DELETE, DO_KEEP, DO_REALLY, DO_COPY, DO_SAVE_AS };
 
 typedef struct {
     int asking; /* a BOOK page is asking whether to delete it */
+    int nth; /* or, when not 0, whether to save it with this number in its name */
     int kind, from, arg, sort, top; /* from and arg: see cat_list. arg is the book on a BOOK page */
     char words[120];
     int *rows, n;
@@ -363,6 +447,8 @@ typedef struct {
 static page pages[DEPTH];
 static int at;
 #define now (&pages[at])
+
+static char doomed[700]; /* the file an asking page is about */
 
 /* What can be tapped on the page as drawn. */
 typedef struct { rect r; int what, arg; } spot;
@@ -543,6 +629,7 @@ static int has_author(const book *b) {
 static void draw_book(void) {
     const book *b = &books[now->arg];
     char s[700], d[40];
+    int question = now->asking || now->nth;
     header_fit("Free Books");
     int y = wrapped(&f_serif_bold, 58, 186, 66, 5, b->title, BLACK) + 16;
     people(b, 0, s, sizeof s);
@@ -564,12 +651,31 @@ static void draw_book(void) {
     l = 0;
     s[0] = 0;
     for (const char *c = b->shelves; *c && l < 500; c++) l += snprintf(s + l, sizeof s - l, "%s%s", l ? ", " : "", shelves[*c - SHELF_CHAR].name);
-    if (l) {
+    if (now->asking) { /* in place of the rest, so the whole path fits */
+        const char *in = strstr(doomed, "/documents/") + 1, *name = strrchr(in, '/') + 1;
+        char kept[200], t[700];
+        y = wrapped(&f_ui_bold, 40, y + 20, 54, 1, ncopies > 1 ? "Delete this copy?" : "Delete this book?", BLACK) + 14;
+        y = wrapped(&f_serif_bold, 36, y, 44, 4, name, BLACK) + 4;
+        snprintf(t, sizeof t, "in %.*s", (int)(name - 1 - in), in);
+        y = wrapped(&f_ui, 30, y, 40, 3, t, 0x40) + 24;
+        if (kept_in(doomed, kept, sizeof kept)) {
+            snprintf(t, sizeof t, "What you have in it goes too: %s%s.", kept, strstr(kept, "highlight") ? ", with any notes" : "");
+            wrapped(&f_ui_bold, 32, y, 44, 3, t, BLACK);
+        }
+    }
+    if (now->nth) {
+        char path[700], t[400];
+        y = wrapped(&f_ui_bold, 40, y + 20, 54, 1, "Save it under another name?", BLACK) + 14;
+        snprintf(t, sizeof t, "There is already a file with this book's name in documents%s%s. That one stays as it is, and the download is saved as:", *folder ? "/" : "", folder);
+        y = wrapped(&f_ui, 32, y, 44, 5, t, 0x20) + 20;
+        if (!book_path(b, now->nth, path, sizeof path)) wrapped(&f_serif_bold, 36, y, 44, 4, strrchr(path, '/') + 1, BLACK);
+    }
+    if (l && !question) {
         text(&f_ui_bold, 28, MARGIN, y, "Shelves", 0x30);
         y = wrapped(&f_serif, 36, y + 40, 44, 4, s, BLACK) + 22;
     }
     int room = (H - 330 - y - 40) / 44;
-    if (b->subjects[0] && room > 0) {
+    if (b->subjects[0] && room > 0 && !question) {
         char subj[1000];
         int k = 0;
         for (const char *c = b->subjects; *c && k < (int)sizeof subj - 4; c++) { /* "Dogs -- Fiction" reads better with one dash */
@@ -581,8 +687,7 @@ static void draw_book(void) {
         text(&f_ui_bold, 28, MARGIN, y, "About", 0x30);
         wrapped(&f_serif, 36, y + 40, 44, room, subj, BLACK);
     }
-    if (now->asking) wrapped(&f_ui_bold, 34, H - 270, 46, 2, "Delete this book, with your place, highlights and notes in it?", BLACK);
-    else if (has_author(b)) {
+    if (has_author(b) && !question) {
         page a = {.from = FROM_AUTHOR, .arg = now->arg};
         char who[300];
         snprintf(s, sizeof s, "More by %s", list_name(&a, who, sizeof who));
@@ -592,6 +697,9 @@ static void draw_book(void) {
     if (now->asking) { /* Keep it is where Delete was, so a double tap is harmless */
         button((rect){MARGIN, H - 152, half, 108}, "Delete it", 1, DO_REALLY, 0);
         button((rect){MARGIN + half + 24, H - 152, half, 108}, "Keep it", 0, DO_KEEP, 0);
+    } else if (now->nth) {
+        button((rect){MARGIN, H - 152, half, 108}, "Save it", 1, DO_SAVE_AS, 0);
+        button((rect){MARGIN + half + 24, H - 152, half, 108}, "Cancel", 0, DO_KEEP, 0);
     } else if (b->owned) {
         text(&f_ui_bold, 34, MARGIN, H - 140, "Downloaded.", 0x20);
         text(&f_ui, 34, MARGIN, H - 96, "Open it in Books.", 0x20);
@@ -672,6 +780,29 @@ static void draw_folders(void) {
     footer(now->top, per, nfolders, 0);
 }
 
+/* Which copy to delete, when there are several. */
+static void draw_copies(void) {
+    int per = per_list(), w = W - 2 * MARGIN;
+    char s[700], fit[700];
+    header_fit("Delete a copy");
+    wrapped(&f_ui, 34, 186, 46, 3, "There are several copies of this book. Pick the one to delete. The others stay, with their notes.", 0x30);
+    for (int i = now->top; i < ncopies && i < now->top + per; i++) {
+        int y = ROWS_Y + (i - now->top) * ROW_H;
+        const char *in = strstr(copies[i], "/documents/") + 1, *name = strrchr(in, '/') + 1;
+        text_fit(&f_serif_bold, 34, name, w, fit, sizeof fit);
+        text(&f_serif_bold, 34, MARGIN, y + 16, fit, BLACK);
+        char kept[200];
+        if (!kept_in(copies[i], kept, sizeof kept)) snprintf(kept, sizeof kept, "nothing of yours in it");
+        text_right(&f_ui_bold, 26, W - MARGIN, y + 66, kept, 0x30);
+        snprintf(s, sizeof s, "in %.*s", (int)(name - 1 - in), in);
+        text_fit(&f_ui, 27, s, w - text_width(&f_ui_bold, 26, kept) - 24, fit, sizeof fit);
+        text(&f_ui, 27, MARGIN, y + 66, fit, 0x40);
+        fill(MARGIN, y + ROW_H - 2, w, 1, 0xA0);
+        spot_add((rect){MARGIN - 16, y, w + 32, ROW_H - 4}, DO_COPY, i);
+    }
+    footer(now->top, per, ncopies, 0);
+}
+
 static void draw_jump(void) {
     header_fit("Jump to");
     int w = (W - 2 * MARGIN - 4 * 24) / 5;
@@ -692,6 +823,7 @@ static void draw(void) {
     else if (now->kind == BOOK) draw_book();
     else if (now->kind == LANGS) draw_langs();
     else if (now->kind == FOLDERS) draw_folders();
+    else if (now->kind == COPIES) draw_copies();
     else draw_jump();
     flip();
 }
@@ -723,31 +855,55 @@ static void page_pop(void) {
     at--;
 }
 
+/* Something that didn't work. It stays until a tap, since an e-ink screen
+ * takes a while to show it. */
+static void notice(const char *title, const char *more) {
+    int h = *more ? 330 : 230, x = MARGIN - 28, w = W - 2 * x, y = H / 2 - h / 2;
+    rrect_fill(x, y, w, h, 28, WHITE);
+    rrect_line(x + 2, y + 2, w - 4, h - 4, 26, 4, BLACK);
+    wrapped(&f_ui_bold, 38, y + 44, 48, 1, title, BLACK);
+    if (*more) wrapped(&f_ui, 32, y + 110, 44, 3, more, 0x20);
+    text_right(&f_ui, 28, W - MARGIN, y + h - 62, "Tap to close", 0x50);
+    refresh(x, y, w, h, WF_GC16, 0, 0);
+    for (;;) {
+        event e = WAIT(-1);
+        if (e.type == EV_POWER) sleep_after = 1;
+        if (e.type == EV_POWER || e.type == EV_TAP) return;
+    }
+}
 static void tell(int rc) {
+    char more[300] = "";
     if (rc == STOPPED) return;
-    toast(why(rc));
-    PAUSE(2);
+    if (rc == IN_THE_WAY) snprintf(more, sizeof more, "It is in documents%s%s, and was left as it is. Nothing was downloaded.", *folder ? "/" : "", folder);
+    notice(why(rc), more);
 }
 
-/* Books does the reading. This only puts the file where it looks. */
-static void download(book *b) {
+/* Books does the reading. This only puts the file where it looks. When a
+ * file has the name already, the page then offers another (nth over 1). */
+static void download(book *b, int nth) {
     char path[700];
+    now->nth = 0;
     if (b->owned && look(DOCS, 0, b, path, sizeof path)) return;
     b->owned = 0;
-    int rc = get_book(b, "Downloading");
-    if (rc == NO_WIFI && !queue_add(b)) { toast("No answer, so it's in your queue."); PAUSE(2); }
+    int rc = get_book_as(b, "Downloading", nth);
+    if (rc == IN_THE_WAY && (now->nth = free_nth(b))) return;
+    if (rc == NO_WIFI && nth == 1 && !queue_add(b)) notice("No answer. Is Wi-Fi on?", "The book is in your queue, to download later.");
     else if (rc) tell(rc);
 }
 
 static void download_all(void) {
-    int got, none;
-    char s[100];
-    int rc = get_queue(&got, &none);
+    int got, none, blocked, k = 0;
+    char s[100], more[300] = "";
+    int rc = get_queue(&got, &none, &blocked);
     fill_list(now);
     if (rc && !got) { tell(rc); return; }
-    if (rc) snprintf(s, sizeof s, "Got %d. The rest are still queued.", got);
-    else if (none) snprintf(s, sizeof s, "Got %d. %d had no EPUB.", got, none);
-    else snprintf(s, sizeof s, got == 1 ? "Got it. It's in My books." : "Got all %d. They're in My books.", got);
+    if (rc) snprintf(more, sizeof more, "%s The rest are still queued.", why(rc));
+    else {
+        if (none) k = snprintf(more, sizeof more, "%d %s no EPUB. ", none, none == 1 ? "has" : "have");
+        if (blocked) snprintf(more + k, sizeof more - k, "%d already %s a file with the same name. To save under another name, open the book and tap Download.", blocked, blocked == 1 ? "has" : "have");
+    }
+    if (*more) { snprintf(s, sizeof s, "Downloaded %d.", got); notice(s, more); return; }
+    snprintf(s, sizeof s, got == 1 ? "Got it. It's in My books." : "Got all %d. They're in My books.", got);
     toast(s);
     PAUSE(2);
 }
@@ -800,6 +956,22 @@ static void folder_new(void) {
     if (k) folder_choose(name);
 }
 
+static void ask_about(const char *path) {
+    snprintf(doomed, sizeof doomed, "%s", path);
+    now->asking = 1;
+}
+static void delete_asked(void) {
+    const book *b = &books[now->arg];
+    char s[80];
+    now->asking = 0;
+    if (delete_file(doomed)) { notice("Could not delete it.", ""); return; }
+    if (find_copies(b) == 1) snprintf(s, sizeof s, "Deleted. Another copy is still here.");
+    else if (ncopies) snprintf(s, sizeof s, "Deleted. %d other copies are still here.", ncopies);
+    else return;
+    toast(s);
+    PAUSE(2);
+}
+
 static void open_catalog(void) {
     if (cat_load(INDEX)) return;
     find_owned();
@@ -832,19 +1004,22 @@ static int act(int what, int arg) {
     case DO_QUEUED: page_push((page){.kind = LIST, .from = FROM_QUEUE}); break;
     case DO_QUEUE:
         if (books[now->arg].queued) queue_drop(&books[now->arg]);
-        else if (queue_add(&books[now->arg])) { toast(nqueue == QUEUE_MAX ? "The queue is full." : "Could not save the queue."); PAUSE(2); }
+        else if (queue_add(&books[now->arg])) notice(nqueue == QUEUE_MAX ? "The queue is full." : "Could not save the queue.", "");
         break;
     case DO_FOLDERS: folders_find(); page_push((page){.kind = FOLDERS}); break;
     case DO_FOLDER: { char f[FOLDER_LEN]; snprintf(f, sizeof f, "%s", folders[arg]); folder_choose(f); break; }
     case DO_NEW_FOLDER: folder_new(); break;
-    case DO_DELETE: now->asking = 1; break;
-    case DO_KEEP: now->asking = 0; break;
-    case DO_REALLY:
-        now->asking = 0;
-        if (delete_book(&books[now->arg])) { toast("Could not delete it."); PAUSE(2); }
+    case DO_DELETE:
+        if (find_copies(&books[now->arg]) > 1) page_push((page){.kind = COPIES});
+        else if (ncopies) ask_about(copies[0]);
+        else find_owned(); /* it went some other way */
         break;
+    case DO_COPY: page_pop(); ask_about(copies[arg]); break;
+    case DO_KEEP: now->asking = now->nth = 0; break;
+    case DO_REALLY: delete_asked(); break;
     case DO_GET_ALL: download_all(); break;
-    case DO_DOWNLOAD: download(&books[now->arg]); break;
+    case DO_DOWNLOAD: download(&books[now->arg], 1); break;
+    case DO_SAVE_AS: download(&books[now->arg], now->nth); break;
     case DO_UPDATE: { /* only on the first page, so no list points into the old catalog */
         int rc = update_catalog();
         if (rc) tell(rc);
@@ -896,9 +1071,9 @@ static int command(int argc, char **argv) {
         return 0;
     }
     if (!strcmp(argv[1], "--queue")) {
-        int got, none;
-        rc = get_queue(&got, &none);
-        printf("%d downloaded, %d with no EPUB, %d still queued\n", got, none, queue_count());
+        int got, none, blocked;
+        rc = get_queue(&got, &none, &blocked);
+        printf("%d downloaded, %d with no EPUB, %d with a file in the way, %d still queued\n", got, none, blocked, queue_count());
         if (rc) fprintf(stderr, "%s\n", why(rc));
         return rc != 0;
     }
