@@ -38,7 +38,7 @@ Version 1.0.0, on two Paperwhite 4s over Wi-Fi, one on firmware 5.18.1 with Inkw
 - Quitting mid-game, then Continue.
 - After leaving the app, the firewall rule for port 2135 was gone.
 
-Version 1.0.1 changes only how the network opens and closes. It hasn't been on a Kindle yet. On a computer, with a pretend firewall and Wi-Fi, its rules went at the menu, on losing Wi-Fi, on sleep and on exit, came back with the game, and left an identical rule of the user's alone.
+Version 1.0.1 changes only how the network opens and closes. It was tested by hand on the two Paperwhite 4s. On a computer, with a pretend firewall and Wi-Fi, its rules went at the menu, on losing Wi-Fi, on sleep and on exit, came back with the game, and left an identical rule of the user's alone.
 
 Version 1.0.0, on a computer:
 
