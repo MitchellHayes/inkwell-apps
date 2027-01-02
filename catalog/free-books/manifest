@@ -1,17 +1,17 @@
 inkwell-app 1
 id free-books
 name Free Books
-version 1.0.0
+version 1.0.1
 editions pw4
 boards pw4
-source https://github.com/MitchellHayes/inkwell-apps/tree/db7e205ba051cfd61382960a629a983437eaebd2
-provenance freebooks: ./build.sh free-books with Zig 0.16.0 and unmodified Inkwell UI headers at 7a5adec5e076bedd1cb4b16a011cd8d01ca54109. LICENSES.txt copied verbatim. Release free-books-v1.0.0.
+source https://github.com/MitchellHayes/inkwell-apps/tree/6e7a786bb3783740ababc0cac8e6ad670fbba917
+provenance freebooks: ./build.sh free-books with Zig 0.16.0 and unmodified Inkwell UI headers at 7a5adec5e076bedd1cb4b16a011cd8d01ca54109. LICENSES.txt copied verbatim. Release free-books-v1.0.1.
 licence MIT
 needs root Runs as root, like every Inkwell app.
 needs display Uses touch, the framebuffer, and Inkwell's sleep and frontlight handling.
-needs drive Keeps the catalog, queue and settings in /mnt/us/free-books, and saves books in documents. Deleting a book also deletes what Books kept about it in linux/reader.
+needs drive Keeps the catalog, queue and settings in /mnt/us/free-books, and saves books in documents. Deleting removes only the file you confirm, and what Books kept about that file in linux/reader. Downloads never replace a file.
 needs network Fetches the catalog and the books you choose from www.gutenberg.org over HTTPS, only when you ask.
 owns /mnt/us/free-books
-file /usr/local/apps/free-books/freebooks 755 c9b34aca42854b5dcecffb6088c2387aae30dff355a6f2e398d1435869f2733c https://github.com/MitchellHayes/inkwell-apps/releases/download/free-books-v1.0.0/freebooks
-file /usr/local/apps/free-books/LICENSES.txt 644 60d129953c83da891ef475c944075a943e6d434403344a8c64a115af2aaa20d9 https://github.com/MitchellHayes/inkwell-apps/releases/download/free-books-v1.0.0/LICENSES.txt
+file /usr/local/apps/free-books/freebooks 755 1ffdca58cbf4e1df960578e21db590e6555f53f7d79566451d9516adf2d587ba https://github.com/MitchellHayes/inkwell-apps/releases/download/free-books-v1.0.1/freebooks
+file /usr/local/apps/free-books/LICENSES.txt 644 60d129953c83da891ef475c944075a943e6d434403344a8c64a115af2aaa20d9 https://github.com/MitchellHayes/inkwell-apps/releases/download/free-books-v1.0.1/LICENSES.txt
 home Free Books|shelf|/usr/local/apps/free-books/freebooks
