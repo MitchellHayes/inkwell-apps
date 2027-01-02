@@ -22,7 +22,6 @@
 #ifndef WAIT /* and gives its own events and typing */
 #define WAIT input_wait
 #define ASK text_entry
-#define PAUSE sleep
 #endif
 #define INDEX HOME_DIR "/catalog.txt"
 #define ZIPPED HOME_DIR "/catalog.csv.gz"
@@ -30,7 +29,7 @@
 #define QUEUE HOME_DIR "/queue.txt"
 #define FOLDER "Free Books" /* inside documents, until another is chosen */
 #define SITE "https://www.gutenberg.org"
-#define AGENT "inkwell-free-books/1.0.1 (+https://github.com/MitchellHayes/inkwell-apps)"
+#define AGENT "inkwell-free-books/1.0.2 (+https://github.com/MitchellHayes/inkwell-apps)"
 
 /* ---- downloading -------------------------------------------------------------- */
 
@@ -208,10 +207,11 @@ static void kept_path(const char *path, const char *ext, char *out, int n) {
 }
 
 /* Says what the reader would lose with the file at path, such as
- * "page 42 of 600, 3 highlights". Returns 0, and "", when that is nothing. */
-static int kept_in(const char *path, char *out, int n) {
+ * "page 42 of 600, 3 highlights", or in full, "your place (page 42 of 600), 3
+ * highlights and their notes". Returns 0, and "", when that is nothing. */
+static int kept_in(const char *path, int full, char *out, int n) {
     char p[800], l[2048];
-    int page = 0, pages = 0, marks = 0, lights = 0, k = 0, v;
+    int page = 0, pages = 0, marks = 0, lights = 0, noted = 0, k = 0, v;
     out[0] = 0;
     kept_path(path, ".txt", p, sizeof p);
     FILE *f = fopen(p, "r");
@@ -224,15 +224,26 @@ static int kept_in(const char *path, char *out, int n) {
     kept_path(path, ".notes", p, sizeof p);
     int notes = access(p, F_OK) == 0;
     if ((f = fopen(p, "r"))) {
-        while (fgets(l, sizeof l, f)) lights += !strncmp(l, "h\t", 2);
+        while (fgets(l, sizeof l, f)) { /* h, place, time, text and note, split by tabs */
+            if (strncmp(l, "h\t", 2)) continue;
+            const char *c = l;
+            for (int i = 0; i < 4 && c; i++) if ((c = strchr(c, '\t'))) c++;
+            lights++;
+            noted += c && *c && *c != '\n';
+        }
         fclose(f);
     }
     kept_path(path, ".finished", p, sizeof p);
-    if (access(p, F_OK) == 0) k += snprintf(out + k, n - k, "finished");
-    if (page > 0) k += snprintf(out + k, n - k, pages > page ? "%spage %d of %d" : "%spage %d", k ? ", " : "", page + 1, pages);
+    if (access(p, F_OK) == 0) k += snprintf(out + k, n - k, full ? "your finished mark" : "finished");
+    if (page > 0) {
+        char of[20] = "";
+        if (pages > page) snprintf(of, sizeof of, " of %d", pages);
+        k += snprintf(out + k, n - k, full ? "%syour place (page %d%s)" : "%spage %d%s", k ? ", " : "", page + 1, of);
+    }
     if (marks) k += snprintf(out + k, n - k, "%s%d bookmark%s", k ? ", " : "", marks, marks == 1 ? "" : "s");
     if (lights) k += snprintf(out + k, n - k, "%s%d highlight%s", k ? ", " : "", lights, lights == 1 ? "" : "s");
     else if (notes) k += snprintf(out + k, n - k, "%shighlights", k ? ", " : ""); /* there, but not as expected */
+    if (full && (noted || (notes && !lights))) k += snprintf(out + k, n - k, lights == 1 ? " and its note" : " and their notes");
     return k > 0;
 }
 
@@ -658,8 +669,8 @@ static void draw_book(void) {
         y = wrapped(&f_serif_bold, 36, y, 44, 4, name, BLACK) + 4;
         snprintf(t, sizeof t, "in %.*s", (int)(name - 1 - in), in);
         y = wrapped(&f_ui, 30, y, 40, 3, t, 0x40) + 24;
-        if (kept_in(doomed, kept, sizeof kept)) {
-            snprintf(t, sizeof t, "What you have in it goes too: %s%s.", kept, strstr(kept, "highlight") ? ", with any notes" : "");
+        if (kept_in(doomed, 1, kept, sizeof kept)) {
+            snprintf(t, sizeof t, "You'll also lose: %s.", kept);
             wrapped(&f_ui_bold, 32, y, 44, 3, t, BLACK);
         }
     }
@@ -792,7 +803,7 @@ static void draw_copies(void) {
         text_fit(&f_serif_bold, 34, name, w, fit, sizeof fit);
         text(&f_serif_bold, 34, MARGIN, y + 16, fit, BLACK);
         char kept[200];
-        if (!kept_in(copies[i], kept, sizeof kept)) snprintf(kept, sizeof kept, "nothing of yours in it");
+        if (!kept_in(copies[i], 0, kept, sizeof kept)) snprintf(kept, sizeof kept, "not started");
         text_right(&f_ui_bold, 26, W - MARGIN, y + 66, kept, 0x30);
         snprintf(s, sizeof s, "in %.*s", (int)(name - 1 - in), in);
         text_fit(&f_ui, 27, s, w - text_width(&f_ui_bold, 26, kept) - 24, fit, sizeof fit);
@@ -816,7 +827,7 @@ static void draw_jump(void) {
     }
 }
 
-static void draw(void) {
+static void paint(void) { /* without showing it yet */
     nspots = 0;
     if (now->kind == HOME) draw_home();
     else if (now->kind == LIST) draw_list();
@@ -825,8 +836,8 @@ static void draw(void) {
     else if (now->kind == FOLDERS) draw_folders();
     else if (now->kind == COPIES) draw_copies();
     else draw_jump();
-    flip();
 }
+static void draw(void) { paint(); flip(); }
 
 /* ---- moving between them ------------------------------------------------------------ */
 
@@ -855,16 +866,18 @@ static void page_pop(void) {
     at--;
 }
 
-/* Something that didn't work. It stays until a tap, since an e-ink screen
- * takes a while to show it. */
+/* How something went. It stays until a tap, since one that goes by itself is
+ * abrupt on an e-ink screen. Only progress is shown with toast. The page
+ * behind it is drawn as it is now, in the same refresh. */
 static void notice(const char *title, const char *more) {
     int h = *more ? 330 : 230, x = MARGIN - 28, w = W - 2 * x, y = H / 2 - h / 2;
+    paint();
     rrect_fill(x, y, w, h, 28, WHITE);
     rrect_line(x + 2, y + 2, w - 4, h - 4, 26, 4, BLACK);
     wrapped(&f_ui_bold, 38, y + 44, 48, 1, title, BLACK);
     if (*more) wrapped(&f_ui, 32, y + 110, 44, 3, more, 0x20);
     text_right(&f_ui, 28, W - MARGIN, y + h - 62, "Tap to close", 0x50);
-    refresh(x, y, w, h, WF_GC16, 0, 0);
+    flip();
     for (;;) {
         event e = WAIT(-1);
         if (e.type == EV_POWER) sleep_after = 1;
@@ -903,9 +916,8 @@ static void download_all(void) {
         if (blocked) snprintf(more + k, sizeof more - k, "%d already %s a file with the same name. To save under another name, open the book and tap Download.", blocked, blocked == 1 ? "has" : "have");
     }
     if (*more) { snprintf(s, sizeof s, "Downloaded %d.", got); notice(s, more); return; }
-    snprintf(s, sizeof s, got == 1 ? "Got it. It's in My books." : "Got all %d. They're in My books.", got);
-    toast(s);
-    PAUSE(2);
+    snprintf(s, sizeof s, got == 1 ? "Downloaded." : "Downloaded all %d.", got);
+    notice(s, got == 1 ? "It's in My books." : "They're in My books.");
 }
 
 static void search(void) {
@@ -937,9 +949,8 @@ static void folder_choose(const char *f) {
     if (save_settings()) { snprintf(folder, sizeof folder, "%s", was); tell(DRIVE_FULL); return; }
     page_pop();
     folder_label(folder, label, sizeof label);
-    snprintf(s, sizeof s, "Saving to %s", label);
-    toast(s);
-    PAUSE(1);
+    snprintf(s, sizeof s, "New books go to %s.", label);
+    notice("Save folder changed.", s);
 }
 
 static void folder_new(void) {
@@ -961,15 +972,12 @@ static void ask_about(const char *path) {
     now->asking = 1;
 }
 static void delete_asked(void) {
-    const book *b = &books[now->arg];
-    char s[80];
+    char more[80] = "";
     now->asking = 0;
     if (delete_file(doomed)) { notice("Could not delete it.", ""); return; }
-    if (find_copies(b) == 1) snprintf(s, sizeof s, "Deleted. Another copy is still here.");
-    else if (ncopies) snprintf(s, sizeof s, "Deleted. %d other copies are still here.", ncopies);
-    else return;
-    toast(s);
-    PAUSE(2);
+    if (find_copies(&books[now->arg]) == 1) snprintf(more, sizeof more, "Another copy is still here.");
+    else if (ncopies) snprintf(more, sizeof more, "%d other copies are still here.", ncopies);
+    notice("Deleted from this Kindle.", more);
 }
 
 static void open_catalog(void) {

@@ -14,14 +14,14 @@ static event test_wait(int ms);
 static int test_ask(const char *title, const char *prompt, char *buf, int n, int secret);
 #define WAIT test_wait
 #define ASK test_ask
-#define PAUSE(s) (void)0
 #include "../src/freebooks.c"
 #include "testscreen.h"
 static int stop_after = -1;
 static int closed; /* messages that waited for a tap */
+static const char *shot; /* a picture of the next one */
 static const char *typed; /* 0 is going back */
 static event test_wait(int ms) {
-    if (ms < 0) { closed++; return (event){EV_TAP, 5, 5, 5, 5}; }
+    if (ms < 0) { closed++; if (shot) picture(shot); return (event){EV_TAP, 5, 5, 5, 5}; }
     usleep(ms > 0 ? 3000 : 0);
     if (stop_after >= 0 && stop_after-- == 0) return (event){EV_TAP, 5, 5, 5, 5};
     return (event){EV_NONE, 0, 0, 0, 0};
@@ -165,7 +165,7 @@ int main(int argc, char **argv) {
     tap(del.r.x + 50, del.r.y + 50); expect(now->asking && one->owned, "it asks first"); picture("26-asking"); sane();
     tap(del.r.x + 50, del.r.y + 50); expect(!now->asking && one->owned && files() == all, "a double tap keeps it");
     go(DO_DELETE, -1); go(DO_BACK, -1); expect(now->n == 2, "so does going back"); go(DO_ROW, three[0]); expect(!now->asking, "and the question is gone");
-    go(DO_DELETE, -1); expect(now->asking && !strcmp(doomed, where), "it names the file"); go(DO_REALLY, -1); picture("27-deleted");
+    go(DO_DELETE, -1); expect(now->asking && !strcmp(doomed, where), "it names the file"); closed = 0; shot = "32-deleted"; go(DO_REALLY, -1); shot = 0; expect(closed == 1, "it says so until a tap"); picture("27-deleted");
     expect(!one->owned && have(DO_DOWNLOAD) && access(where, F_OK), "deleted");
     expect(access(st1, F_OK) && access(st2, F_OK), "and what Books kept about it"); expect(!access(READER_DIR "/deadbeef.txt", F_OK) && !access(DOCS "/mine.epub", F_OK) && two->owned, "and nothing else");
     /* copies the owner made: one is picked, and the rest stay with their notes */
@@ -177,8 +177,13 @@ int main(int argc, char **argv) {
     fclose(fopen(st1, "w")); fclose(fopen(st2, "w")); fclose(fopen(kept2, "w"));
     char says[200]; FILE *k = fopen(kept1, "w"); fprintf(k, "path x\ntitle page 9\npage 41\npages 600\nmark 3\n"); fclose(k);
     k = fopen(st2, "w"); fprintf(k, "# Inkwell highlights\ntitle x\nh\t0.1\t5\tone\t\nh\t0.2\t6\ttwo\ta note\n"); fclose(k);
-    expect(kept_in(copy, says, sizeof says) && !strcmp(says, "page 42 of 600, 1 bookmark"), "the place in a copy"); expect(kept_in(where, says, sizeof says) && !strcmp(says, "2 highlights"), "the highlights in one");
-    expect(!kept_in(DOCS "/Copy/Another edition (pg1342).epub", says, sizeof says) && !says[0], "only opened is nothing to lose");
+    expect(kept_in(copy, 0, says, sizeof says) && !strcmp(says, "page 42 of 600, 1 bookmark"), "the place in a copy"); expect(kept_in(where, 0, says, sizeof says) && !strcmp(says, "2 highlights"), "the highlights in one");
+    expect(!kept_in(DOCS "/Copy/Another edition (pg1342).epub", 0, says, sizeof says) && !says[0], "only opened is nothing to lose");
+    kept_in(copy, 1, says, sizeof says); expect(!strcmp(says, "your place (page 42 of 600), 1 bookmark"), "in full");
+    kept_in(where, 1, says, sizeof says); expect(!strcmp(says, "2 highlights and their notes"), "with the notes");
+    k = fopen(st2, "w"); fprintf(k, "h\t0.1\t5\tone\t\n"); fclose(k); kept_in(where, 1, says, sizeof says); expect(!strcmp(says, "1 highlight"), "no notes, so none are mentioned");
+    k = fopen(st2, "w"); fprintf(k, "h\t0.1\t5\tone\ta note\n"); fclose(k); kept_in(where, 1, says, sizeof says); expect(!strcmp(says, "1 highlight and its note"), "just one");
+    k = fopen(st2, "w"); fprintf(k, "h\t0.1\t5\tone\t\nh\t0.2\t6\ttwo\ta note\n"); fclose(k);
     all = files(); find_owned(); draw();
     go(DO_DELETE, -1); expect(now->kind == COPIES && ncopies == 3 && files() == all, "several copies are listed"); picture("28-copies"); sane();
     go(DO_BACK, -1); expect(now->kind == BOOK && !now->asking && files() == all, "going back keeps them all");
@@ -190,7 +195,7 @@ int main(int argc, char **argv) {
     expect(access(st1, F_OK) && access(st2, F_OK) && !access(kept1, F_OK) && !access(kept2, F_OK), "and only its notes");
     expect(one->owned && have(DO_DELETE), "the book is still here");
     go(DO_DELETE, -1); go(DO_COPY, 0); if (system("rm '" DOCS "/Copy/Another edition (pg1342).epub'")) return 1;
-    go(DO_REALLY, -1); expect(!access(copy, F_OK) && !access(kept1, F_OK) && !access(kept2, F_OK), "one that went meanwhile takes nothing with it");
+    expect(delete_file(doomed) != 0, "which it can tell"); closed = 0; shot = "33-not-deleted"; go(DO_REALLY, -1); shot = 0; expect(closed == 1, "and says"); expect(!access(copy, F_OK) && !access(kept1, F_OK) && !access(kept2, F_OK), "one that went meanwhile takes nothing with it");
     go(DO_DELETE, -1); expect(now->asking && !strcmp(doomed, copy), "the last is asked about by name"); go(DO_REALLY, -1); expect(!one->owned, "and then none are left");
     /* a file already in a download's way is never replaced */
     FILE *w = fopen(where, "w"); fclose(w); find_owned(); expect(!one->owned, "an empty file isn't the book");
