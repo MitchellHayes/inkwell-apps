@@ -8,7 +8,8 @@
 #include <signal.h>
 #define NO_MAIN
 #define LINK_TEST
-#define WIFI_IF "lo"
+static const char *wifi_if = "lo"; /* a test can lose the Wi-Fi */
+#define WIFI_IF wifi_if
 #define PING_MS 200
 #define DEAD_MS 900
 #define DIAL_MS 60
@@ -23,6 +24,7 @@
 #endif
 #define SAVE_DIR "save"
 #include "../src/broadside.c"
+#include "testwall.h"
 static unsigned char *panel, *ghost, *quick;
 static int bad, checks, updates;
 #ifdef __GLIBC__
@@ -151,8 +153,10 @@ static int player(int host, int rounds, int chaos, const char *home) {
     mkdir("save", 0755); FILE *nf = fopen("save/name.txt", "w"); fprintf(nf, "%s\n", host ? "Shim" : "Player 2"); fclose(nf);
     app_start(host ? 100 : 200);
     FILE *log = fopen("log", "w");
+    fw.chain = 1; fw.rules = 2; fw.jumps = 1; /* left by a crash */
     tap_r(menu_r(host ? M_HOST : M_JOIN));
-    if (host) { pump(50); picture("hosting"); }
+    pump(50); expect(fw_open(), "a game opens the firewall once");
+    if (host) picture("hosting");
     long end = mono_ms() + 150000;
     int logged = 0, cuts = 0, boots = 0, pics = 0;
     while (mono_ms() < end) {
@@ -181,11 +185,17 @@ static int player(int host, int rounds, int chaos, const char *home) {
             tap_r(cell_r(s)); if (!pics && g->nin > 20) { pics = 1; picture("battle"); } tap_r(fire_btn);
         }
         if (chaos && rand() % 25 == 0) { drop(); wire_close(&net.cand); cuts++; }
-        if (chaos && rand() % 60 == 0) { link_send("SLEEP"); ports_close(); long t = mono_ms() + rand() % 60; while (mono_ms() < t) usleep(1000); net.checked = 0; cuts++; }
-        if (chaos && rand() % 60 == 0) { match k = games[0]; link_off(); app_start(rand()); boots++; expect(!memcmp(&k, &games[0], sizeof k), "the saved game matches"); tap_r(menu_r(M_CONTINUE)); }
+        if (chaos && rand() % 60 == 0) { link_send("SLEEP"); ports_close(); expect(fw_shut(), "sleep closes the firewall"); long t = mono_ms() + rand() % 60; while (mono_ms() < t) usleep(1000); net.checked = 0; cuts++; }
+        if (chaos && rand() % 60 == 0) { match k = games[0]; link_off(); expect(fw_shut(), "leaving closes the firewall"); app_start(rand()); boots++; expect(!memcmp(&k, &games[0], sizeof k), "the saved game matches"); tap_r(menu_r(M_CONTINUE)); }
+        if (chaos && rand() % 80 == 0) {
+            wifi_if = "none0"; pump(60); expect(fw_shut() && net.listener < 0 && net.udp < 0, "losing Wi-Fi closes everything");
+            wifi_if = "lo"; pump(60); expect(fw_open(), "and its return opens it again"); cuts++;
+        }
         if (chaos && net.up && rand() % 80 == 0) { send(net.w.fd, "garb\x01ge\nFIRE 9 9 9\nRESULT", 24, MSG_NOSIGNAL); drop(); cuts++; }
     }
     expect(logged >= rounds, "every round finished");
+    tap_r(back_btn); expect(page == P_MENU && fw_shut(), "the menu closes the firewall");
+    tap_r(menu_r(M_SOLO)); pump(60); expect(g->solo && fw_shut(), "a game against the Kindle leaves it shut");
     printf("%s: %d rounds, %d cuts, %d restarts, %d checks, %d failed\n", host ? "host" : "join", logged, cuts, boots, checks, bad);
     fclose(log); fflush(stdout);
     return bad != 0;

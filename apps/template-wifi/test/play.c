@@ -2,7 +2,7 @@
  * computer, and keep the same counts while links are cut and apps restarted. */
 #define _GNU_SOURCE
 #define NO_MAIN
-#define LINK_TEST /* leaves the firewall alone */
+#define LINK_TEST /* uses the pretend firewall in testwall.h */
 #define WIFI_IF "lo"
 #define PING_MS 200
 #define DEAD_MS 900
@@ -13,6 +13,7 @@
 #define SAVE_DIR "save"
 #include "../src/template-wifi.c"
 #include "testscreen.h"
+#include "testwall.h"
 #define TAPS 150
 static void run_for(int ms) {
     for (long end = mono_ms() + ms; mono_ms() < end;) {
@@ -34,7 +35,7 @@ static int player(int host, const char *folder) {
         run_for(3);
         if (page == JOINING && nshown && !net.addr[0]) { picture("join"); tap_r(row(0)); }
         if (page != PLAYING) continue;
-        if (!met) { met = 1; picture("playing"); }
+        if (!met) { met = 1; picture("playing"); expect(fw_open(), "a game opens the firewall once"); }
         if (g.mine == TAPS && g.theirs == TAPS) break;
         if (g.mine < TAPS) tap_r(tap_btn);
         if (rand() % 10 == 0) { drop(); cuts++; }
@@ -43,6 +44,7 @@ static int player(int host, const char *folder) {
     run_for(1000); /* the other may still need our last line */
     expect(g.mine == TAPS && g.theirs == TAPS, "both counts arrive");
     expect(tap_r(back_btn) == 0 && page_wanted < 0 && page == MENU, "back is the menu");
+    expect(fw_shut(), "which closes the firewall");
     expect(tap_r(back_btn) == 1, "and then out");
     printf("%s: %d and %d taps, %d cuts, %d restarts, ", host ? "host" : "join", g.mine, g.theirs, cuts, boots);
     return screen_end();

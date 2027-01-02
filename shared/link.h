@@ -64,7 +64,7 @@ static struct {
     long dialled, called, pinged, checked;
     int online, tried;            /* tried: a dial failed since the last success */
     struct in_addr ip, mask;
-    char walled[64];              /* the firewall rule in place */
+    int walled;                   /* the firewall rules are in place */
     char ports_ip[16];
 } net = {.w = {.fd = -1}, .cand = {.fd = -1}, .listener = -1, .udp = -1};
 static caller callers[CALLERS];
@@ -89,37 +89,48 @@ static void clean_name(char *out, const char *in) {
 
 /* ---- the firewall ------------------------------------------------------------ */
 
-/* Amazon's firewall drops what the Kindle didn't ask for. While the app is
- * open its one port is let through, from this Wi-Fi network only. */
+/* Amazon's firewall drops what the Kindle didn't ask for. While a game has its
+ * ports open, that one port is let through, from this Wi-Fi network only. The
+ * rules sit in a chain named after the app, so taking them out can't touch a
+ * rule someone else made, even one just like ours. */
+#define LINK_CHAIN "INKWELL_" LINK_GAME
+_Static_assert(sizeof LINK_CHAIN <= 29, "iptables allows 28 letters in a chain's name");
+#define STOCK_ARGS 16
 #ifndef LINK_TEST
-static int stock(const char *op, const char *proto, const char *from) {
-    char port[8];
-    snprintf(port, sizeof port, "%d", LINK_PORT);
+static int stock(const char *const *args) { /* Amazon's iptables. Returns 1 if it worked */
+    const char *v[STOCK_ARGS + 3] = {"kindle", "iptables"};
+    for (int i = 0; i < STOCK_ARGS && args[i]; i++) v[i + 2] = args[i];
     pid_t pid = fork();
     if (pid == 0) {
         int null = open("/dev/null", O_RDWR);
         dup2(null, 0); dup2(null, 1); dup2(null, 2);
         for (int fd = 3; fd < 256; fd++) close(fd);
-        execl("/usr/local/bin/kindle", "kindle", "iptables", op, "INPUT", "-i", WIFI_IF, "-s", from, "-p", proto,
-              "--dport", port, "-j", "ACCEPT", (char *)0);
+        execv("/usr/local/bin/kindle", (char *const *)v);
         _exit(127);
     }
     int st;
     return pid > 0 && waitpid(pid, &st, 0) == pid && WIFEXITED(st) && WEXITSTATUS(st) == 0;
 }
 #else
-static int stock(const char *op, const char *proto, const char *from) { (void)proto; (void)from; return op[1] != 'D'; }
+static int stock(const char *const *args); /* the test's pretend firewall, in testwall.h */
 #endif
-static void wall(const char *from) { /* the network to let in, or "" for none */
-    static const char *const proto[] = {"tcp", "udp"};
-    if (!strcmp(from, net.walled)) return;
-    for (int i = 0; i < 2; i++) {
-        if (net.walled[0]) stock("-D", proto[i], net.walled);
-        if (!from[0]) continue;
-        for (int k = 0; k < 8 && stock("-D", proto[i], from); k++) {} /* left by a crash */
-        if (!stock("-I", proto[i], from)) fprintf(stderr, "%s: the firewall rule for %s failed\n", app_name(), proto[i]);
-    }
-    snprintf(net.walled, sizeof net.walled, "%s", from);
+#define STOCK(...) stock((const char *const[STOCK_ARGS + 1]){__VA_ARGS__})
+
+static void wall_clear(void) {
+    for (int k = 0; k < 8 && STOCK("-D", "INPUT", "-j", LINK_CHAIN); k++) {}
+    STOCK("-F", LINK_CHAIN);
+    STOCK("-X", LINK_CHAIN);
+}
+static void wall_close(void) { if (net.walled) wall_clear(); net.walled = 0; }
+static void wall_open(const char *from) { /* the network to let in */
+    char port[8];
+    snprintf(port, sizeof port, "%d", LINK_PORT);
+    wall_clear(); /* left by a crash */
+    net.walled = 1; /* even if only part of it works, there is something to take out */
+    if (!STOCK("-N", LINK_CHAIN) ||
+        !STOCK("-A", LINK_CHAIN, "-i", WIFI_IF, "-s", from, "-p", "tcp", "--dport", port, "-j", "ACCEPT") ||
+        !STOCK("-A", LINK_CHAIN, "-i", WIFI_IF, "-s", from, "-p", "udp", "--dport", port, "-j", "ACCEPT") ||
+        !STOCK("-I", "INPUT", "-j", LINK_CHAIN)) fprintf(stderr, "%s: the firewall rules failed\n", app_name());
 }
 
 /* ---- sockets -------------------------------------------------------------------- */
@@ -132,7 +143,11 @@ static void wire_open(wire *w, int fd) {
     w->fd = fd; w->n = 0; w->opening = 0;
     w->since = w->heard = mono_ms();
 }
-static int new_socket(int type) { return socket(AF_INET, type | SOCK_NONBLOCK | SOCK_CLOEXEC, 0); }
+static int new_socket(int type) { /* one that only hears and speaks over Wi-Fi */
+    int fd = socket(AF_INET, type | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+    if (fd >= 0 && setsockopt(fd, SOL_SOCKET, SO_BINDTODEVICE, WIFI_IF, (socklen_t)strlen(WIFI_IF) + 1)) shut(&fd);
+    return fd;
+}
 
 /* The Kindle's address and network. */
 static int find_ip(void) {
@@ -141,6 +156,7 @@ static int find_ip(void) {
     if (getifaddrs(&all)) return 0;
     for (i = all; i; i = i->ifa_next) {
         if (!i->ifa_addr || !i->ifa_netmask || i->ifa_addr->sa_family != AF_INET || strcmp(i->ifa_name, WIFI_IF)) continue;
+        if (!(i->ifa_flags & IFF_RUNNING)) continue; /* the address can outlast the Wi-Fi */
         net.ip = ((struct sockaddr_in *)i->ifa_addr)->sin_addr;
         net.mask = ((struct sockaddr_in *)i->ifa_netmask)->sin_addr;
         net.online = 1;
@@ -166,19 +182,21 @@ static void link_send(const char *t) { if (net.up) put(&net.w, t); }
 
 static void drop(void) { net.up = 0; wire_close(&net.w); net.dialled = 0; }
 
+/* The firewall rules never outlast the sockets: leaving a game, sleeping,
+ * losing Wi-Fi and changing address all come through here. */
 static void ports_close(void) {
     drop();
     wire_close(&net.cand);
     shut(&net.listener);
     shut(&net.udp);
+    wall_close();
 }
-static void link_off(void) {
+static void link_off(void) { /* call it on leaving a game, and the app */
     ports_close();
     net.role = LINK_OFF;
     net.open = net.tried = 0;
     ncallers = 0;
 }
-static void link_quit(void) { link_off(); wall(""); }
 
 static void link_start(int role) {
     link_off();
@@ -194,6 +212,7 @@ static int ports_open(void) {
         if (fd < 0) return 0;
         setsockopt(fd, SOL_SOCKET, SO_BROADCAST, &one, sizeof one);
         setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
+        /* Bound to the interface alone: one bound to our address wouldn't hear broadcasts. */
         if (net.role == LINK_JOIN && bind(fd, (struct sockaddr *)&a, sizeof a)) { close(fd); return 0; }
         net.udp = fd;
     }
@@ -201,6 +220,7 @@ static int ports_open(void) {
         int fd = new_socket(SOCK_STREAM);
         if (fd < 0) return 0;
         setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
+        a.sin_addr = net.ip;
         if (bind(fd, (struct sockaddr *)&a, sizeof a) || listen(fd, 2)) { close(fd); return 0; }
         net.listener = fd;
     }
@@ -352,20 +372,17 @@ static void link_tick(void) {
     if (!net.checked || t - net.checked >= 1000) {
         char now[16];
         net.checked = t ? t : 1;
-        if (!find_ip()) { if (net.udp >= 0 || net.listener >= 0) ports_close(); ncallers = 0; return; }
+        if (!find_ip()) { ports_close(); ncallers = 0; return; }
         my_address(now);
         if (strcmp(now, net.ports_ip)) { /* a new address: the old sockets are no use */
-            char from[40], m[16];
             ports_close();
-            inet_ntop(AF_INET, &net.mask, m, sizeof m);
-            snprintf(from, sizeof from, "%s/%s", now, m);
-            wall(from);
             strcpy(net.ports_ip, now);
-        } else if (!net.walled[0]) {
+        }
+        if (!net.walled) {
             char from[40], m[16];
             inet_ntop(AF_INET, &net.mask, m, sizeof m);
             snprintf(from, sizeof from, "%s/%s", now, m);
-            wall(from);
+            wall_open(from);
         }
         if (!ports_open()) return;
         forget_callers();

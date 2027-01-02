@@ -244,7 +244,7 @@ int main(void) {
         if (e.type != EV_NONE && app_event(e)) break;
         app_step();
     }
-    link_quit(); /* closes the firewall again */
+    link_off(); /* closes the firewall again */
     return 0;
 }
 #endif

@@ -29,8 +29,9 @@ inkwell-apps install broadside --yes --unreviewed
 ## The network
 
 - The host listens on TCP port 2135 and announces its name over UDP broadcast on the same port while it waits.
-- Amazon's firewall blocks that, so the app lets port 2135 in from your own Wi-Fi network while it's in use, and takes the rule out when you leave.
-- The link isn't encrypted. It carries names and moves, nothing else. It never contacts the internet.
+- Amazon's firewall blocks that, so the app lets port 2135 in from your own Wi-Fi network during a Wi-Fi game. The rules sit in a chain of their own, `INKWELL_BROADSIDE`, and go when you return to the menu, leave the app, lose Wi-Fi or sleep. After a crash they stay until the next Wi-Fi game or a reboot.
+- It listens on Wi-Fi only, not on USB or any other connection.
+- The link isn't encrypted, so play on a network you trust. It carries names and moves, nothing else. It never contacts the internet.
 - Your fleet never leaves your Kindle until the round is over.
 
 ## Building

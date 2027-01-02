@@ -35,7 +35,7 @@ You need git and Zig 0.16.0 (`pip install ziglang==0.16.0`). The tests need Linu
 - `apps/template/` is a small working app with a test, to copy.
 - `apps/template-wifi/` is the same for an app on two Kindles: it hosts, joins, reconnects and carries on.
 - `shared/link.h` is the Wi-Fi link between two Kindles. The top of the file says how to use it.
-- `shared/testscreen.h` is the pretend Kindle screen for tests.
+- `shared/testscreen.h` is the pretend Kindle screen for tests, and `shared/testwall.h` the pretend firewall.
 - `catalog/` is what Inkwell's Apps screen reads.
 
 ## Starting an app
