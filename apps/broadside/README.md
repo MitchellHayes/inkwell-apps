@@ -44,6 +44,6 @@ From the top of the repository, `./build.sh broadside` and `./test.sh broadside`
 
 ## Tested on
 
-Two Paperwhite 4s over Wi-Fi: finding the host, a whole match, sleeping either Kindle mid-game, firing at a sleeping one, quitting then continuing, and the firewall closing afterwards.
+Version 1.0.0, on two Paperwhite 4s over Wi-Fi: finding the host, a whole match, sleeping either Kindle mid-game, firing at a sleeping one, quitting then continuing, and the firewall closing afterwards. 1.0.1 changes only how the network opens and closes.
 
 MIT licensed. `LICENSES.txt` has the notices for the code built into the program. This app was written with Claude.
