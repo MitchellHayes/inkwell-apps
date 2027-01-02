@@ -1,17 +1,17 @@
 # Free Books
 
-Browse, search and download Project Gutenberg's books. The catalog is kept on the Kindle, so only downloads need Wi-Fi. See the [screenshots and instructions](https://github.com/MitchellHayes/inkwell-apps/tree/6e7a786bb3783740ababc0cac8e6ad670fbba917/apps/free-books). Not affiliated with Project Gutenberg.
+Browse, search and download Project Gutenberg's books. The catalog is kept on the Kindle, so only downloads need Wi-Fi. See the [screenshots and instructions](https://github.com/MitchellHayes/inkwell-apps/tree/9b1e2644d4d18f2a80403a829e1ccbe6f3c58c3c/apps/free-books). Not affiliated with Project Gutenberg.
 
 ## Build and provenance
 
-- Source: [MitchellHayes/inkwell-apps@6e7a786](https://github.com/MitchellHayes/inkwell-apps/tree/6e7a786bb3783740ababc0cac8e6ad670fbba917), MIT licensed.
+- Source: [MitchellHayes/inkwell-apps@9b1e264](https://github.com/MitchellHayes/inkwell-apps/tree/9b1e2644d4d18f2a80403a829e1ccbe6f3c58c3c), MIT licensed.
 - It compiles against unmodified Inkwell headers and stb_truetype at 7a5adec5e076bedd1cb4b16a011cd8d01ca54109. No patches.
 - Toolchain: Zig 0.16.0. The result is one static ARM hard-float program.
 
 ```sh
 git clone https://github.com/MitchellHayes/inkwell-apps
 cd inkwell-apps
-git checkout 6e7a786bb3783740ababc0cac8e6ad670fbba917
+git checkout 9b1e2644d4d18f2a80403a829e1ccbe6f3c58c3c
 pip install ziglang==0.16.0
 ./build.sh free-books
 ./test.sh free-books   # Linux only
@@ -19,7 +19,7 @@ pip install ziglang==0.16.0
 
 | File | SHA-256 |
 |---|---|
-| `freebooks` | `1ffdca58cbf4e1df960578e21db590e6555f53f7d79566451d9516adf2d587ba` |
+| `freebooks` | `67d5073999e7c43943be2e9c1bd6918d282dfb04bcfe23ef88d8c478f5634d61` |
 | `LICENSES.txt` | `60d129953c83da891ef475c944075a943e6d434403344a8c64a115af2aaa20d9` |
 
 Removing the app keeps `/mnt/us/free-books` and every downloaded book.
@@ -30,6 +30,11 @@ Removing the app keeps `/mnt/us/free-books` and every downloaded book.
 - A download never replaces a file. If its name is taken, the app offers another.
 
 ## Tests
+
+On a Paperwhite 4:
+
+- Version 1.0.1: deleting one of two copies kept the other's page and highlights, and a download whose name was taken was saved under another, leaving the first file as it was.
+- Version 1.0.2, which changes only messages: deleting, changing the save folder, downloading the queue, and sleeping with a message showing.
 
 On a computer:
 
